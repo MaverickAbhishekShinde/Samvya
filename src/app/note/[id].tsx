@@ -13,11 +13,20 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
-import { ArrowLeft, Bell, Quote } from 'lucide-react-native';
+import { ArrowLeft, Bell, ChevronDown, ChevronUp, Folder, Quote } from 'lucide-react-native';
 
+import { ChangeTypeSheet, ITEM_TYPE_LABEL } from '@/components/ChangeTypeSheet';
+import { ChatInputBar } from '@/components/ChatInputBar';
+import { ChatMessageList } from '@/components/ChatMessageList';
 import { ConnectionCard } from '@/components/ConnectionCard';
+import { MoveToTopicSheet } from '@/components/MoveToTopicSheet';
 import { ReminderSheet } from '@/components/ReminderSheet';
 import { useAuth } from '@/contexts/AuthContext';
+import {
+  fetchConversationDetail,
+  getOrCreateScopedConversation,
+  sendChatReply,
+} from '@/lib/chat';
 import {
   fetchNoteConnections,
   hasEarlierNotes,
@@ -32,18 +41,26 @@ import {
   fetchNoteDetail,
   updateItemReminder,
   updateItemText,
+  updateItemType,
   updateNoteTitle,
 } from '@/lib/notes';
 import { cancelItemReminder, formatReminderLabel, scheduleItemReminder } from '@/lib/reminders';
+import { moveItemToTopic } from '@/lib/topics';
 import { colors, fonts, layout, radii, spacing, typography } from '@/theme/tokens';
-import type { ItemRow, ItemType, NoteRow } from '@/types/database';
+import type { ItemRow, ItemType, MessageRow, NoteRow, TopicRow } from '@/types/database';
 import { formatFullDateTime } from '@/utils/dates';
 import { navigateBackOrHome } from '@/utils/navigation';
 
+const NOTE_SUGGESTIONS = [
+  'Explain this simply',
+  'Quiz me on this',
+  'What am I missing?',
+];
+
 const GROUP_META: { type: ItemType; label: string }[] = [
-  { type: 'learned', label: 'Learned' },
-  { type: 'question', label: 'Questions' },
-  { type: 'to_learn', label: 'To learn later' },
+  { type: 'note', label: 'Notes' },
+  { type: 'doubt', label: 'Doubts' },
+  { type: 'todo', label: 'To Do' },
 ];
 
 function renderHighlightedText(text: string, quote: string | null) {
@@ -69,10 +86,12 @@ function renderHighlightedText(text: string, quote: string | null) {
 }
 
 export default function NoteScreen() {
-  const { id, highlightItemId } = useLocalSearchParams<{
+  const { id, highlightItemId, isNew } = useLocalSearchParams<{
     id: string;
     highlightItemId?: string;
+    isNew?: string;
   }>();
+  const [sortedMode, setSortedMode] = useState(isNew === '1');
   const { user } = useAuth();
   const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const inYourWordsY = useRef(0);
@@ -92,8 +111,18 @@ export default function NoteScreen() {
   const [highlightedQuote, setHighlightedQuote] = useState<string | null>(null);
   const [showTranscript, setShowTranscript] = useState(false);
   const [reminderItem, setReminderItem] = useState<ItemRow | null>(null);
+  const [changeTypeItem, setChangeTypeItem] = useState<ItemRow | null>(null);
+  const [moveTopicItem, setMoveTopicItem] = useState<ItemRow | null>(null);
   const [connections, setConnections] = useState<EnrichedConnection[]>([]);
   const [checkingConnections, setCheckingConnections] = useState(false);
+
+  const [noteCardCollapsed, setNoteCardCollapsed] = useState(false);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<MessageRow[]>([]);
+  const [chatDraft, setChatDraft] = useState('');
+  const [chatThinking, setChatThinking] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [lastFailedMessage, setLastFailedMessage] = useState<string | null>(null);
 
   const loadNote = useCallback(async () => {
     if (!id) {
@@ -121,6 +150,93 @@ export default function NoteScreen() {
   useEffect(() => {
     loadNote();
   }, [loadNote]);
+
+  // Load note-scoped conversation & messages when in Note detail mode
+  useEffect(() => {
+    if (!note || !user || sortedMode) return;
+    let active = true;
+
+    (async () => {
+      try {
+        const conv = await getOrCreateScopedConversation({
+          userId: user.id,
+          scopeType: 'note',
+          scopeId: note.id,
+        });
+        if (!active) return;
+        setConversationId(conv.id);
+
+        const detail = await fetchConversationDetail(conv.id);
+        if (active && detail) {
+          setChatMessages(detail.messages);
+        }
+      } catch {
+        // Ignore conversation load failure until user sends a message
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [note, user, sortedMode]);
+
+  const handleSendNoteChat = async (overrideText?: string, isRetry = false) => {
+    if (!user || !note || chatThinking) return;
+    const text = (overrideText ?? chatDraft).trim();
+    if (!text) return;
+
+    setChatError(null);
+    setLastFailedMessage(null);
+    if (!overrideText) setChatDraft('');
+
+    let convId = conversationId;
+    if (!convId) {
+      try {
+        const conv = await getOrCreateScopedConversation({
+          userId: user.id,
+          scopeType: 'note',
+          scopeId: note.id,
+        });
+        convId = conv.id;
+        setConversationId(conv.id);
+      } catch {
+        setChatError("Couldn't answer. Try again");
+        setLastFailedMessage(text);
+        return;
+      }
+    }
+
+    if (!isRetry) {
+      const optimisticUserMsg: MessageRow = {
+        id: `temp-${Date.now()}`,
+        conversation_id: convId,
+        user_id: user.id,
+        role: 'user',
+        content: text,
+        sources: [],
+        created_at: new Date().toISOString(),
+      };
+      setChatMessages((curr) => [...curr, optimisticUserMsg]);
+    }
+
+    setChatThinking(true);
+    setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 80);
+
+    try {
+      const result = await sendChatReply({
+        conversationId: convId,
+        message: text,
+        skipSaveUser: isRetry,
+      });
+      setChatMessages((curr) => [...curr, result.message]);
+      setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 80);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : "Couldn't answer. Try again");
+      setLastFailedMessage(text);
+    } finally {
+      setChatThinking(false);
+    }
+  };
 
   useEffect(() => {
     if (!note || !user) return;
@@ -245,6 +361,38 @@ export default function NoteScreen() {
     ]);
   };
 
+  const handleSelectItemType = async (item: ItemRow, nextType: ItemType) => {
+    if (!user || item.type === nextType) return;
+    const prev = items;
+    setItems((curr) =>
+      curr.map((x) => (x.id === item.id ? { ...x, type: nextType } : x))
+    );
+    try {
+      await updateItemType(item.id, user.id, item.type, nextType);
+    } catch {
+      setItems(prev);
+    }
+  };
+
+  const handleSelectTopic = async (item: ItemRow, topic: TopicRow | null) => {
+    const nextTopicId = topic ? topic.id : null;
+    if (item.topic_id === nextTopicId) return;
+    const prev = items;
+    setItems((curr) =>
+      curr.map((x) => (x.id === item.id ? { ...x, topic_id: nextTopicId } : x))
+    );
+    try {
+      await moveItemToTopic({
+        itemId: item.id,
+        itemType: item.type,
+        previousTopicId: item.topic_id,
+        nextTopicId,
+      });
+    } catch {
+      setItems(prev);
+    }
+  };
+
   const handleSaveReminder = async (itemId: string, reminderAt: string | null) => {
     if (!user) return;
     const prevItems = items;
@@ -339,6 +487,28 @@ export default function NoteScreen() {
           >
             <ArrowLeft size={22} color={colors.textPrimary} strokeWidth={1.5} />
           </Pressable>
+
+          {!sortedMode ? (
+            <>
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                {note.title}
+              </Text>
+              <Pressable
+                onPress={() => setNoteCardCollapsed((prev) => !prev)}
+                style={styles.backButton}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  noteCardCollapsed ? 'Expand note details' : 'Collapse note details'
+                }
+              >
+                {noteCardCollapsed ? (
+                  <ChevronDown size={20} color={colors.textPrimary} strokeWidth={1.5} />
+                ) : (
+                  <ChevronUp size={20} color={colors.textPrimary} strokeWidth={1.5} />
+                )}
+              </Pressable>
+            </>
+          ) : null}
         </View>
 
         <ScrollView
@@ -347,32 +517,36 @@ export default function NoteScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <Text style={styles.dateCaption} maxFontSizeMultiplier={1.3}>
-            {formatFullDateTime(note.recorded_at)}
-          </Text>
-
-          {editingTitle ? (
-            <TextInput
-              value={titleDraft}
-              onChangeText={setTitleDraft}
-              onBlur={handleSaveTitle}
-              onSubmitEditing={handleSaveTitle}
-              autoFocus
-              returnKeyType="done"
-              style={styles.titleInput}
-              accessibilityLabel="Note title"
-            />
-          ) : (
-            <Pressable
-              onPress={() => setEditingTitle(true)}
-              accessibilityRole="button"
-              accessibilityLabel={`Edit title: ${note.title}`}
-            >
-              <Text style={styles.title} maxFontSizeMultiplier={1.4}>
-                {note.title}
+          {!noteCardCollapsed ? (
+            <>
+              <Text style={styles.dateCaption} maxFontSizeMultiplier={1.3}>
+                {formatFullDateTime(note.recorded_at)}
               </Text>
-            </Pressable>
-          )}
+
+              {editingTitle ? (
+                <TextInput
+                  value={titleDraft}
+                  onChangeText={setTitleDraft}
+                  onBlur={handleSaveTitle}
+                  onSubmitEditing={handleSaveTitle}
+                  autoFocus
+                  returnKeyType="done"
+                  style={styles.titleInput}
+                  accessibilityLabel="Note title"
+                />
+              ) : (
+                <Pressable
+                  onPress={() => setEditingTitle(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit title: ${note.title}`}
+                >
+                  <Text style={styles.title} maxFontSizeMultiplier={1.4}>
+                    {note.title}
+                  </Text>
+                </Pressable>
+              )}
+            </>
+          ) : null}
 
           {/* Connection area */}
           {checkingConnections ? (
@@ -392,6 +566,9 @@ export default function NoteScreen() {
             </View>
           ) : null}
 
+          {!noteCardCollapsed ? (
+            <>
+
           {/* In your words */}
           <View
             style={styles.section}
@@ -403,7 +580,7 @@ export default function NoteScreen() {
             {expandedText || !canTruncate ? (
               renderHighlightedText(note.clean_text, highlightedQuote)
             ) : (
-              <Text style={styles.readingText} numberOfLines={6}>
+              <Text style={styles.readingText} numberOfLines={sortedMode ? 5 : 6}>
                 {note.clean_text}
               </Text>
             )}
@@ -421,13 +598,137 @@ export default function NoteScreen() {
             ) : null}
           </View>
 
-          {/* Pulled out */}
+          {/* Sorted for you / Pulled out */}
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Pulled out</Text>
-            {groupedItems.length === 0 ? (
+            <Text style={styles.sectionLabel}>
+              {sortedMode ? 'Sorted for you' : 'Pulled out'}
+            </Text>
+            {items.length === 0 ? (
               <Text style={styles.emptyItemsText}>
                 Nothing specific pulled out from this note.
               </Text>
+            ) : sortedMode ? (
+              <View style={styles.itemsCard}>
+                {items.map((item, idx) => {
+                  const isEditing = editingItemId === item.id;
+                  const isQuoteHighlighted =
+                    Boolean(item.source_quote) &&
+                    highlightedQuote === item.source_quote;
+
+                  return (
+                    <View key={item.id}>
+                      {idx > 0 ? <View style={styles.divider} /> : null}
+                      <Pressable
+                        onPress={() => handleStartEditItem(item)}
+                        onLongPress={() => handleDeleteItem(item)}
+                        style={styles.itemRow}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${item.text}. Tap to edit, long press to delete.`}
+                      >
+                        <View style={styles.itemLeft}>
+                          {isEditing ? (
+                            <TextInput
+                              value={itemDraft}
+                              onChangeText={setItemDraft}
+                              onBlur={() => handleSaveItem(item)}
+                              onSubmitEditing={() => handleSaveItem(item)}
+                              autoFocus
+                              multiline
+                              returnKeyType="done"
+                              blurOnSubmit
+                              style={styles.itemInput}
+                            />
+                          ) : (
+                            <Text
+                              style={[
+                                styles.itemText,
+                                item.status === 'done' && styles.itemTextDone,
+                              ]}
+                            >
+                              {item.text}
+                            </Text>
+                          )}
+                          <Pressable
+                            onPress={() => setChangeTypeItem(item)}
+                            style={styles.typePill}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Type: ${ITEM_TYPE_LABEL[item.type]}. Tap to change.`}
+                          >
+                            <Text style={styles.typePillText}>
+                              {ITEM_TYPE_LABEL[item.type]}
+                            </Text>
+                          </Pressable>
+                        </View>
+
+                        <View style={styles.itemActions}>
+                          {item.source_quote ? (
+                            <Pressable
+                              onPress={() => handleHighlightQuote(item.source_quote)}
+                              style={[
+                                styles.iconAction,
+                                isQuoteHighlighted && styles.iconActionActive,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel="Show source sentence"
+                              hitSlop={6}
+                            >
+                              <Quote
+                                size={16}
+                                color={
+                                  isQuoteHighlighted
+                                    ? colors.accentText
+                                    : colors.textSecondary
+                                }
+                                strokeWidth={1.5}
+                              />
+                            </Pressable>
+                          ) : null}
+
+                          {item.type !== 'note' ? (
+                            <Pressable
+                              onPress={() => setReminderItem(item)}
+                              style={styles.iconAction}
+                              accessibilityRole="button"
+                              accessibilityLabel={
+                                item.reminder_at
+                                  ? `Reminder set for ${formatReminderLabel(item.reminder_at)}`
+                                  : 'Set reminder'
+                              }
+                              hitSlop={6}
+                            >
+                              <Bell
+                                size={16}
+                                color={
+                                  item.reminder_at
+                                    ? colors.textPrimary
+                                    : colors.textSecondary
+                                }
+                                strokeWidth={item.reminder_at ? 2 : 1.5}
+                              />
+                            </Pressable>
+                          ) : null}
+
+                          <Pressable
+                            onPress={() => setMoveTopicItem(item)}
+                            style={styles.iconAction}
+                            accessibilityRole="button"
+                            accessibilityLabel="Move to topic"
+                            hitSlop={6}
+                          >
+                            <Folder
+                              size={16}
+                              color={
+                                item.topic_id ? colors.textPrimary : colors.textSecondary
+                              }
+                              strokeWidth={item.topic_id ? 2 : 1.5}
+                            />
+                          </Pressable>
+                        </View>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
             ) : (
               <View style={styles.groupsStack}>
                 {groupedItems.map((group) => (
@@ -454,28 +755,40 @@ export default function NoteScreen() {
                               accessibilityRole="button"
                               accessibilityLabel={`${item.text}. Tap to edit, long press to delete.`}
                             >
-                              {isEditing ? (
-                                <TextInput
-                                  value={itemDraft}
-                                  onChangeText={setItemDraft}
-                                  onBlur={() => handleSaveItem(item)}
-                                  onSubmitEditing={() => handleSaveItem(item)}
-                                  autoFocus
-                                  multiline
-                                  returnKeyType="done"
-                                  blurOnSubmit
-                                  style={styles.itemInput}
-                                />
-                              ) : (
-                                <Text
-                                  style={[
-                                    styles.itemText,
-                                    item.status === 'done' && styles.itemTextDone,
-                                  ]}
+                              <View style={styles.itemLeft}>
+                                {isEditing ? (
+                                  <TextInput
+                                    value={itemDraft}
+                                    onChangeText={setItemDraft}
+                                    onBlur={() => handleSaveItem(item)}
+                                    onSubmitEditing={() => handleSaveItem(item)}
+                                    autoFocus
+                                    multiline
+                                    returnKeyType="done"
+                                    blurOnSubmit
+                                    style={styles.itemInput}
+                                  />
+                                ) : (
+                                  <Text
+                                    style={[
+                                      styles.itemText,
+                                      item.status === 'done' && styles.itemTextDone,
+                                    ]}
+                                  >
+                                    {item.text}
+                                  </Text>
+                                )}
+                                <Pressable
+                                  onPress={() => setChangeTypeItem(item)}
+                                  style={styles.typePill}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Type: ${ITEM_TYPE_LABEL[item.type]}. Tap to change.`}
                                 >
-                                  {item.text}
-                                </Text>
-                              )}
+                                  <Text style={styles.typePillText}>
+                                    {ITEM_TYPE_LABEL[item.type]}
+                                  </Text>
+                                </Pressable>
+                              </View>
 
                               <View style={styles.itemActions}>
                                 {item.source_quote ? (
@@ -501,7 +814,7 @@ export default function NoteScreen() {
                                   </Pressable>
                                 ) : null}
 
-                                {item.type !== 'learned' ? (
+                                {item.type !== 'note' ? (
                                   <Pressable
                                     onPress={() => setReminderItem(item)}
                                     style={styles.iconAction}
@@ -524,6 +837,24 @@ export default function NoteScreen() {
                                     />
                                   </Pressable>
                                 ) : null}
+
+                                <Pressable
+                                  onPress={() => setMoveTopicItem(item)}
+                                  style={styles.iconAction}
+                                  accessibilityRole="button"
+                                  accessibilityLabel="Move to topic"
+                                  hitSlop={6}
+                                >
+                                  <Folder
+                                    size={16}
+                                    color={
+                                      item.topic_id
+                                        ? colors.textPrimary
+                                        : colors.textSecondary
+                                    }
+                                    strokeWidth={item.topic_id ? 2 : 1.5}
+                                  />
+                                </Pressable>
                               </View>
                             </Pressable>
                           </View>
@@ -536,26 +867,99 @@ export default function NoteScreen() {
             )}
           </View>
 
-          {/* Footer link: original transcript */}
-          <View style={styles.footerSection}>
-            <Pressable
-              onPress={() => setShowTranscript((prev) => !prev)}
-              style={styles.inlineLinkButton}
-              accessibilityRole="button"
-              accessibilityLabel="View original transcript"
-            >
-              <Text style={styles.transcriptLink}>
-                {showTranscript ? 'Hide original transcript' : 'View original transcript'}
-              </Text>
-            </Pressable>
+          {sortedMode ? (
+            <View style={styles.sortedFooter}>
+              <Pressable
+                onPress={() => setSortedMode(false)}
+                style={styles.askLinkButton}
+                accessibilityRole="button"
+                accessibilityLabel="Ask something about this"
+              >
+                <Text style={styles.askLinkText}>Ask something about this</Text>
+              </Pressable>
+              <Pressable
+                onPress={navigateBackOrHome}
+                style={styles.doneButton}
+                accessibilityRole="button"
+                accessibilityLabel="Done"
+              >
+                <Text style={styles.doneButtonText}>Done</Text>
+              </Pressable>
+            </View>
+          ) : null}
 
-            {showTranscript ? (
-              <View style={styles.transcriptCard}>
-                <Text style={styles.transcriptText}>{note.raw_transcript}</Text>
+              <View style={styles.footerSection}>
+                <Pressable
+                  onPress={() => setShowTranscript((prev) => !prev)}
+                  style={styles.inlineLinkButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="View original transcript"
+                >
+                  <Text style={styles.transcriptLink}>
+                    {showTranscript ? 'Hide original transcript' : 'View original transcript'}
+                  </Text>
+                </Pressable>
+
+                {showTranscript ? (
+                  <View style={styles.transcriptCard}>
+                    <Text style={styles.transcriptText}>{note.raw_transcript}</Text>
+                  </View>
+                ) : null}
               </View>
-            ) : null}
-          </View>
+            </>
+          ) : null}
+
+          {!sortedMode ? (
+            <View style={styles.chatSection}>
+              <ChatMessageList
+                messages={chatMessages}
+                userId={user?.id ?? null}
+                thinking={chatThinking}
+                errorText={chatError}
+                onRetry={
+                  lastFailedMessage
+                    ? () => handleSendNoteChat(lastFailedMessage, true)
+                    : undefined
+                }
+              />
+            </View>
+          ) : null}
         </ScrollView>
+
+        {!sortedMode ? (
+          <View style={styles.bottomChatWrapper}>
+            {chatMessages.length === 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.suggestionsRow}
+              >
+                {NOTE_SUGGESTIONS.map((chip) => (
+                  <Pressable
+                    key={chip}
+                    onPress={() => handleSendNoteChat(chip)}
+                    style={({ pressed }) => [
+                      styles.suggestionChip,
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={chip}
+                  >
+                    <Text style={styles.suggestionChipText}>{chip}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+
+            <ChatInputBar
+              value={chatDraft}
+              onChangeText={setChatDraft}
+              onSend={() => handleSendNoteChat()}
+              placeholder="Ask about this note"
+              disabled={chatThinking}
+            />
+          </View>
+        ) : null}
       </KeyboardAvoidingView>
 
       <ReminderSheet
@@ -563,6 +967,21 @@ export default function NoteScreen() {
         item={reminderItem}
         onClose={() => setReminderItem(null)}
         onSave={handleSaveReminder}
+      />
+
+      <ChangeTypeSheet
+        visible={Boolean(changeTypeItem)}
+        item={changeTypeItem}
+        onClose={() => setChangeTypeItem(null)}
+        onSelectType={handleSelectItemType}
+      />
+
+      <MoveToTopicSheet
+        visible={Boolean(moveTopicItem)}
+        item={moveTopicItem}
+        userId={user?.id ?? null}
+        onClose={() => setMoveTopicItem(null)}
+        onSelectTopic={handleSelectTopic}
       />
     </SafeAreaView>
   );
@@ -578,8 +997,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.screenPadding,
   },
   header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingTop: spacing.sm,
     paddingBottom: spacing.xs,
+    gap: spacing.xs,
+  },
+  headerTitle: {
+    ...typography.bodyMedium,
+    flex: 1,
+    textAlign: 'center',
   },
   backButton: {
     width: layout.minTouchTarget,
@@ -684,9 +1112,53 @@ const styles = StyleSheet.create({
   itemRowFocused: {
     backgroundColor: colors.border,
   },
+  itemLeft: {
+    flex: 1,
+    gap: spacing.xs,
+    alignItems: 'flex-start',
+  },
   itemText: {
     ...typography.body,
-    flex: 1,
+  },
+  typePill: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    minHeight: 26,
+    justifyContent: 'center',
+  },
+  typePillText: {
+    ...typography.caption,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  sortedFooter: {
+    gap: spacing.sm,
+    marginBottom: spacing.lg,
+    alignItems: 'center',
+  },
+  askLinkButton: {
+    minHeight: layout.minTouchTarget,
+    justifyContent: 'center',
+  },
+  askLinkText: {
+    ...typography.captionMedium,
+    color: colors.textSecondary,
+  },
+  doneButton: {
+    width: '100%',
+    minHeight: layout.minTouchTarget + 8,
+    borderRadius: radii.button,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  doneButtonText: {
+    ...typography.bodyMedium,
+    color: colors.accentText,
   },
   itemTextDone: {
     color: colors.textSecondary,
@@ -733,5 +1205,35 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: colors.textSecondary,
     lineHeight: 20,
+  },
+  chatSection: {
+    marginTop: spacing.lg,
+    paddingTop: spacing.md,
+    borderTopWidth: layout.borderWidth,
+    borderTopColor: colors.border,
+  },
+  bottomChatWrapper: {
+    backgroundColor: colors.background,
+  },
+  suggestionsRow: {
+    paddingHorizontal: spacing.screenPadding,
+    paddingVertical: spacing.xs,
+    gap: spacing.sm,
+  },
+  suggestionChip: {
+    minHeight: layout.minTouchTarget,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    justifyContent: 'center',
+  },
+  suggestionChipText: {
+    ...typography.captionMedium,
+    color: colors.textPrimary,
+  },
+  pressed: {
+    opacity: 0.75,
   },
 });

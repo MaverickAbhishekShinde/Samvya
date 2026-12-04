@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { callGeminiGenerateContent } from '../_shared/gemini.ts';
+import { regenerateTopicSummary } from '../_shared/topicSummary.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -7,7 +8,7 @@ const corsHeaders = {
 };
 
 const SYSTEM_INSTRUCTION =
-  "You turn a learner's spoken ramble into a faithful written note. The speaker uses English, Hinglish, or both. Write Hinglish in Roman script exactly as spoken; never translate. Never add facts, never correct the speaker, never summarize away detail. Remove only fillers, false starts and repetition. Then extract items the speaker actually expressed: things they learned, things they don't understand, things they want to learn later. For each item copy a supporting sentence verbatim from your clean text. If a time for a reminder was spoken, resolve it using the provided current datetime and timezone. If nothing is learnable, return an empty items list. Return only JSON matching the schema.";
+  "You turn a learner's spoken ramble into a faithful written note. The speaker uses English, Hinglish, or both. Write Hinglish in Roman script exactly as spoken; never translate. Never add facts, never correct the speaker, never summarize away detail. Remove only fillers, false starts and repetition. Then extract items the speaker actually expressed into three types: 'note' (something they understood or want to remember, max 25 words), 'doubt' (a specific question they don't understand), or 'todo' (a topic they want to learn or read later). If the speaker explicitly says where to put something (such as 'add this to doubts' or 'put this in to do'), obey that. For each item copy a supporting sentence verbatim from your clean text. If a time for a reminder was spoken, resolve it using the provided current datetime and timezone. If nothing is learnable, return an empty items list. Return only JSON matching the schema.";
 
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -21,7 +22,7 @@ const RESPONSE_SCHEMA = {
       items: {
         type: 'OBJECT',
         properties: {
-          type: { type: 'STRING', enum: ['learned', 'question', 'to_learn'] },
+          type: { type: 'STRING', enum: ['note', 'doubt', 'todo'] },
           text: { type: 'STRING' },
           source_quote: { type: 'STRING' },
           reminder_at: { type: 'STRING', nullable: true },
@@ -33,8 +34,30 @@ const RESPONSE_SCHEMA = {
   required: ['has_speech', 'raw_transcript', 'clean_text', 'title', 'items'],
 };
 
+const TOPIC_LINK_INSTRUCTION =
+  "You organize a learner's extracted items into short subject topics (1 to 3 words, a noun/subject like 'Thermodynamics', 'Tandoori chicken', 'Pointers in C', never an action like 'learn how to cook' or 'study entropy today'). Given existing topics (id and name) and new items (index, type, text), assign each item to an existing topic_id whenever it clearly fits, OR propose a new_topic_name. Rules: (1) Every 'todo' item MUST have a topic: always return an existing topic_id or a short 1-3 word subject new_topic_name, never null for 'todo'. (2) For 'note' and 'doubt' items, prefer null over a wrong link and create at most 2 new topics. Return only JSON.";
+
+const TOPIC_LINK_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    links: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          index: { type: 'INTEGER' },
+          topic_id: { type: 'STRING', nullable: true },
+          new_topic_name: { type: 'STRING', nullable: true },
+        },
+        required: ['index'],
+      },
+    },
+  },
+  required: ['links'],
+};
+
 interface ExtractedItem {
-  type: 'learned' | 'question' | 'to_learn';
+  type: 'note' | 'doubt' | 'todo';
   text: string;
   source_quote: string | null;
   reminder_at?: string | null;
@@ -58,6 +81,21 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function deriveFallbackTopicName(text: string): string {
+  const stripped = text
+    .trim()
+    .replace(
+      /^(i\s+(need|want)\s+to\s+|need\s+to\s+|want\s+to\s+)?(learn\s+how\s+to\s+|learn\s+about\s+|learn\s+|study\s+|read\s+about\s+|read\s+|understand\s+|practice\s+|explore\s+|how\s+to\s+|cook\s+|make\s+)/i,
+      ''
+    )
+    .replace(/[.?!]+$/, '')
+    .trim();
+
+  const words = (stripped || text.trim()).split(/\s+/).filter(Boolean).slice(0, 3);
+  if (words.length === 0) return 'General';
+  const joined = words.join(' ');
+  return joined.charAt(0).toUpperCase() + joined.slice(1);
+}
 function clampTitle(rawTitle: string): string {
   const cleaned = rawTitle.replace(/^["'“”]+|["'“”]+$/g, '').trim();
   const words = cleaned.split(/\s+/).filter(Boolean);
@@ -256,7 +294,7 @@ Deno.serve(async (req) => {
 
         let validReminder: string | null = null;
         if (
-          (item.type === 'question' || item.type === 'to_learn') &&
+          (item.type === 'doubt' || item.type === 'todo') &&
           item.reminder_at
         ) {
           const parsedDate = new Date(item.reminder_at);
@@ -282,7 +320,178 @@ Deno.serve(async (req) => {
       validatedItems.map((item) => item.text)
     );
     const embedMs = Date.now() - tEmbed;
-    console.log(`process-note timings: gemini=${geminiMs}ms embed=${embedMs}ms items=${validatedItems.length}`);
+
+    // Auto-link items to existing topics or create up to 2 new topics
+    const tTopics = Date.now();
+    const itemTopicIds: (string | null)[] = validatedItems.map(() => null);
+    if (validatedItems.length > 0) {
+      try {
+        const { data: existingTopics } = await supabase
+          .from('topics')
+          .select('id, name')
+          .eq('user_id', user.id);
+
+        const topicsList = (existingTopics ?? []) as { id: string; name: string }[];
+        const topicIdSet = new Set(topicsList.map((t) => t.id));
+        const topicByLowerName = new Map(
+          topicsList.map((t) => [t.name.trim().toLowerCase(), t.id])
+        );
+
+        const linkRes = await callGeminiGenerateContent({
+          apiKey: geminiApiKey,
+          primaryModel: geminiModel,
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: TOPIC_LINK_INSTRUCTION }] },
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      existing_topics: topicsList,
+                      items: validatedItems.map((it, idx) => ({
+                        index: idx,
+                        type: it.type,
+                        text: it.text,
+                      })),
+                    }),
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema: TOPIC_LINK_SCHEMA,
+              temperature: 0.1,
+              thinkingConfig: { thinkingLevel: 'LOW' },
+            },
+          }),
+        });
+
+        if (linkRes.ok) {
+          const linkData = await linkRes.json();
+          const linkJson = linkData?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (linkJson) {
+            const parsedLinks = JSON.parse(linkJson) as {
+              links: Array<{
+                index: number;
+                topic_id?: string | null;
+                new_topic_name?: string | null;
+              }>;
+            };
+
+            let newTopicsCreatedNonTodo = 0;
+            const touchedTopicIds = new Set<string>();
+
+            for (const entry of parsedLinks.links ?? []) {
+              if (
+                typeof entry.index !== 'number' ||
+                entry.index < 0 ||
+                entry.index >= validatedItems.length
+              ) {
+                continue;
+              }
+
+              const itemType = validatedItems[entry.index].type;
+
+              if (entry.topic_id && topicIdSet.has(entry.topic_id)) {
+                itemTopicIds[entry.index] = entry.topic_id;
+                touchedTopicIds.add(entry.topic_id);
+                continue;
+              }
+
+              const rawNewName = entry.new_topic_name?.trim();
+              if (rawNewName) {
+                const words = rawNewName.split(/\s+/).filter(Boolean).slice(0, 3);
+                const cleanTopicName = words.join(' ');
+                const lower = cleanTopicName.toLowerCase();
+                if (!cleanTopicName) continue;
+
+                const existingMatch = topicByLowerName.get(lower);
+                if (existingMatch) {
+                  itemTopicIds[entry.index] = existingMatch;
+                  touchedTopicIds.add(existingMatch);
+                } else if (itemType === 'todo' || newTopicsCreatedNonTodo < 2) {
+                  const { data: createdTopic } = await supabase
+                    .from('topics')
+                    .insert({
+                      user_id: user.id,
+                      name: cleanTopicName,
+                      last_activity_at: recordedAt,
+                    })
+                    .select('id, name')
+                    .single();
+
+                  if (createdTopic) {
+                    if (itemType !== 'todo') newTopicsCreatedNonTodo += 1;
+                    topicIdSet.add(createdTopic.id);
+                    topicByLowerName.set(lower, createdTopic.id);
+                    itemTopicIds[entry.index] = createdTopic.id;
+                    touchedTopicIds.add(createdTopic.id);
+
+                    await supabase.from('events').insert({
+                      user_id: user.id,
+                      name: 'topic_created',
+                      props: { topic_id: createdTopic.id, name: createdTopic.name },
+                    });
+                  }
+                }
+              }
+            }
+
+            // Guarantee every 'todo' item has a topic even if the model returned null
+            for (let idx = 0; idx < validatedItems.length; idx++) {
+              if (validatedItems[idx].type !== 'todo' || itemTopicIds[idx]) continue;
+
+              const fallbackName = deriveFallbackTopicName(validatedItems[idx].text);
+              const lower = fallbackName.toLowerCase();
+              const existingMatch = topicByLowerName.get(lower);
+
+              if (existingMatch) {
+                itemTopicIds[idx] = existingMatch;
+                touchedTopicIds.add(existingMatch);
+              } else {
+                const { data: createdTopic } = await supabase
+                  .from('topics')
+                  .insert({
+                    user_id: user.id,
+                    name: fallbackName,
+                    last_activity_at: recordedAt,
+                  })
+                  .select('id, name')
+                  .single();
+
+                if (createdTopic) {
+                  topicIdSet.add(createdTopic.id);
+                  topicByLowerName.set(lower, createdTopic.id);
+                  itemTopicIds[idx] = createdTopic.id;
+                  touchedTopicIds.add(createdTopic.id);
+
+                  await supabase.from('events').insert({
+                    user_id: user.id,
+                    name: 'topic_created',
+                    props: { topic_id: createdTopic.id, name: createdTopic.name },
+                  });
+                }
+              }
+            }
+
+            if (touchedTopicIds.size > 0) {
+              await supabase
+                .from('topics')
+                .update({ last_activity_at: recordedAt })
+                .in('id', Array.from(touchedTopicIds));
+            }
+          }
+        }
+      } catch (topicErr) {
+        console.warn('Topic auto-linking skipped:', topicErr);
+      }
+    }
+    const topicsMs = Date.now() - tTopics;
+    console.log(
+      `process-note timings: gemini=${geminiMs}ms embed=${embedMs}ms topics=${topicsMs}ms items=${validatedItems.length}`
+    );
 
     // Save note
     const { data: noteRow, error: noteError } = await supabase
@@ -314,19 +523,50 @@ Deno.serve(async (req) => {
         status: 'open',
         reminder_at: item.reminder_at,
         edited_by_user: false,
+        topic_id: itemTopicIds[index],
         embedding: JSON.stringify(embeddings[index]),
       }));
 
       const { data: itemsData, error: itemsError } = await supabase
         .from('items')
         .insert(itemRows)
-        .select('id, note_id, user_id, type, text, source_quote, status, reminder_at, edited_by_user, created_at');
+        .select('id, note_id, user_id, type, text, source_quote, status, reminder_at, edited_by_user, topic_id, created_at');
 
       if (itemsError) {
         console.error('Items insert error:', itemsError);
         return jsonResponse({ error: 'Failed to save extracted items' }, 500);
       }
       insertedItems = itemsData ?? [];
+
+      // Regenerate summary in background for any topic that received new 'note' items
+      const noteTopicIds = Array.from(
+        new Set(
+          validatedItems
+            .map((it, idx) => (it.type === 'note' ? itemTopicIds[idx] : null))
+            .filter((tid): tid is string => Boolean(tid))
+        )
+      );
+
+      if (noteTopicIds.length > 0) {
+        const bgTask = Promise.all(
+          noteTopicIds.map((topicId) =>
+            regenerateTopicSummary({
+              supabase,
+              apiKey: geminiApiKey,
+              model: geminiModel,
+              topicId,
+              userId: user.id,
+            })
+          )
+        ).catch((e) => console.warn('Background topic summary error:', e));
+
+        const edgeRuntime = (globalThis as unknown as {
+          EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void };
+        }).EdgeRuntime;
+        if (edgeRuntime?.waitUntil) {
+          edgeRuntime.waitUntil(bgTask);
+        }
+      }
     }
 
     await supabase.from('events').insert({

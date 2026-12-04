@@ -2,7 +2,9 @@ export async function callGeminiGenerateContent(params: {
   apiKey: string;
   primaryModel: string;
   body: string;
+  timeoutMs?: number;
 }): Promise<Response> {
+  const timeoutMs = params.timeoutMs ?? 10000;
   const candidates = Array.from(
     new Set([
       params.primaryModel,
@@ -20,7 +22,7 @@ export async function callGeminiGenerateContent(params: {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: params.body,
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
 
       if (res.ok) {

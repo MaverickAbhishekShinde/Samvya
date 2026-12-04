@@ -1,11 +1,11 @@
 import { supabase } from '@/lib/supabase';
-import type { ItemRow, ItemStatus, ItemType, NoteRow } from '@/types/database';
+import type { ItemRow, ItemStatus, ItemType, NoteRow, TopicRow } from '@/types/database';
 
 export interface NoteListItem extends NoteRow {
   counts: {
-    learned: number;
-    question: number;
-    to_learn: number;
+    note: number;
+    doubt: number;
+    todo: number;
   };
 }
 
@@ -14,9 +14,15 @@ export interface NoteDetail {
   items: ItemRow[];
 }
 
-export interface SavedItemRow extends ItemRow {
+export interface TopicListItem extends TopicRow {
+  noteCount: number;
+  doubtCount: number;
+}
+
+export interface DoubtListItem extends ItemRow {
   note_title: string;
   note_recorded_at: string;
+  topic_name: string | null;
 }
 
 interface RawNoteWithItems extends NoteRow {
@@ -26,7 +32,9 @@ interface RawNoteWithItems extends NoteRow {
 export async function fetchUserNotes(userId: string): Promise<NoteListItem[]> {
   const { data, error } = await supabase
     .from('notes')
-    .select('id, user_id, created_at, recorded_at, duration_sec, title, raw_transcript, clean_text, items(type)')
+    .select(
+      'id, user_id, created_at, recorded_at, duration_sec, title, raw_transcript, clean_text, items(type)'
+    )
     .eq('user_id', userId)
     .order('recorded_at', { ascending: false });
 
@@ -35,11 +43,11 @@ export async function fetchUserNotes(userId: string): Promise<NoteListItem[]> {
   }
 
   return ((data ?? []) as RawNoteWithItems[]).map((row) => {
-    const counts = { learned: 0, question: 0, to_learn: 0 };
+    const counts = { note: 0, doubt: 0, todo: 0 };
     for (const item of row.items ?? []) {
-      if (item.type === 'learned') counts.learned += 1;
-      else if (item.type === 'question') counts.question += 1;
-      else if (item.type === 'to_learn') counts.to_learn += 1;
+      if (item.type === 'note') counts.note += 1;
+      else if (item.type === 'doubt') counts.doubt += 1;
+      else if (item.type === 'todo') counts.todo += 1;
     }
     return {
       id: row.id,
@@ -51,6 +59,91 @@ export async function fetchUserNotes(userId: string): Promise<NoteListItem[]> {
       raw_transcript: row.raw_transcript,
       clean_text: row.clean_text,
       counts,
+    };
+  });
+}
+
+export async function fetchTopicsWithCounts(userId: string): Promise<TopicListItem[]> {
+  const { data: topicsData, error: topicsError } = await supabase
+    .from('topics')
+    .select('id, user_id, name, summary, summary_updated_at, created_at, last_activity_at')
+    .eq('user_id', userId)
+    .order('last_activity_at', { ascending: false });
+
+  if (topicsError) throw topicsError;
+
+  const topics = (topicsData ?? []) as TopicRow[];
+  if (topics.length === 0) return [];
+
+  const { data: itemsData, error: itemsError } = await supabase
+    .from('items')
+    .select('topic_id, type, status')
+    .eq('user_id', userId)
+    .not('topic_id', 'is', null)
+    .neq('status', 'superseded');
+
+  if (itemsError) throw itemsError;
+
+  const countsByTopic = new Map<string, { noteCount: number; doubtCount: number }>();
+  for (const row of (itemsData ?? []) as Array<{
+    topic_id: string | null;
+    type: ItemType;
+    status: ItemStatus;
+  }>) {
+    if (!row.topic_id) continue;
+    const entry = countsByTopic.get(row.topic_id) ?? { noteCount: 0, doubtCount: 0 };
+    if (row.type === 'note') entry.noteCount += 1;
+    else if (row.type === 'doubt' && row.status === 'open') entry.doubtCount += 1;
+    countsByTopic.set(row.topic_id, entry);
+  }
+
+  return topics.map((t) => {
+    const counts = countsByTopic.get(t.id) ?? { noteCount: 0, doubtCount: 0 };
+    return {
+      ...t,
+      noteCount: counts.noteCount,
+      doubtCount: counts.doubtCount,
+    };
+  });
+}
+
+export async function fetchDoubtItems(userId: string): Promise<DoubtListItem[]> {
+  const { data, error } = await supabase
+    .from('items')
+    .select(
+      'id, note_id, user_id, type, text, source_quote, status, reminder_at, edited_by_user, topic_id, study_suggestions, created_at, notes!inner(title, recorded_at), topics(name)'
+    )
+    .eq('user_id', userId)
+    .eq('type', 'doubt')
+    .neq('status', 'superseded')
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+
+  return ((data ?? []) as unknown as Array<
+    ItemRow & {
+      notes: { title: string; recorded_at: string } | { title: string; recorded_at: string }[];
+      topics: { name: string } | { name: string }[] | null;
+    }
+  >).map((row) => {
+    const noteMeta = Array.isArray(row.notes) ? row.notes[0] : row.notes;
+    const topicMeta = Array.isArray(row.topics) ? row.topics[0] : row.topics;
+    return {
+      id: row.id,
+      note_id: row.note_id,
+      user_id: row.user_id,
+      type: row.type,
+      text: row.text,
+      source_quote: row.source_quote,
+      status: row.status,
+      reminder_at: row.reminder_at,
+      edited_by_user: row.edited_by_user,
+      topic_id: row.topic_id,
+      study_suggestions: row.study_suggestions ?? null,
+      created_at: row.created_at,
+      note_title: noteMeta?.title ?? '',
+      note_recorded_at: noteMeta?.recorded_at ?? row.created_at,
+      topic_name: topicMeta?.name ?? null,
     };
   });
 }
@@ -67,7 +160,9 @@ export async function fetchNoteDetail(noteId: string): Promise<NoteDetail | null
 
   const { data: itemsData, error: itemsError } = await supabase
     .from('items')
-    .select('id, note_id, user_id, type, text, source_quote, status, reminder_at, edited_by_user, created_at')
+    .select(
+      'id, note_id, user_id, type, text, source_quote, status, reminder_at, edited_by_user, topic_id, study_suggestions, created_at'
+    )
     .eq('note_id', noteId)
     .order('created_at', { ascending: true });
 
@@ -105,6 +200,26 @@ export async function updateItemText(
   });
 }
 
+export async function updateItemType(
+  itemId: string,
+  userId: string,
+  fromType: ItemType,
+  toType: ItemType
+): Promise<void> {
+  if (fromType === toType) return;
+  const { error } = await supabase
+    .from('items')
+    .update({ type: toType })
+    .eq('id', itemId);
+  if (error) throw error;
+
+  await supabase.from('events').insert({
+    user_id: userId,
+    name: 'type_changed',
+    props: { item_id: itemId, from_type: fromType, to_type: toType },
+  });
+}
+
 export async function updateItemStatus(itemId: string, status: ItemStatus): Promise<void> {
   const { error } = await supabase
     .from('items')
@@ -133,40 +248,6 @@ export async function updateItemReminder(
   }
 }
 
-export async function fetchSavedItems(userId: string): Promise<SavedItemRow[]> {
-  const { data, error } = await supabase
-    .from('items')
-    .select(
-      'id, note_id, user_id, type, text, source_quote, status, reminder_at, edited_by_user, created_at, notes!inner(title, recorded_at)'
-    )
-    .eq('user_id', userId)
-    .in('type', ['question', 'to_learn'])
-    .neq('status', 'superseded')
-    .order('created_at', { ascending: false });
-
-  if (error) throw error;
-
-  return ((data ?? []) as unknown as Array<
-    ItemRow & { notes: { title: string; recorded_at: string } | { title: string; recorded_at: string }[] }
-  >).map((row) => {
-    const noteMeta = Array.isArray(row.notes) ? row.notes[0] : row.notes;
-    return {
-      id: row.id,
-      note_id: row.note_id,
-      user_id: row.user_id,
-      type: row.type,
-      text: row.text,
-      source_quote: row.source_quote,
-      status: row.status,
-      reminder_at: row.reminder_at,
-      edited_by_user: row.edited_by_user,
-      created_at: row.created_at,
-      note_title: noteMeta?.title ?? '',
-      note_recorded_at: noteMeta?.recorded_at ?? row.created_at,
-    };
-  });
-}
-
 export async function deleteItem(itemId: string, userId: string): Promise<void> {
   const { error } = await supabase.from('items').delete().eq('id', itemId);
   if (error) throw error;
@@ -184,6 +265,18 @@ export async function deleteAllUserData(userId: string): Promise<void> {
     .delete()
     .eq('user_id', userId);
   if (notesError) throw notesError;
+
+  const { error: topicsError } = await supabase
+    .from('topics')
+    .delete()
+    .eq('user_id', userId);
+  if (topicsError) throw topicsError;
+
+  const { error: convError } = await supabase
+    .from('conversations')
+    .delete()
+    .eq('user_id', userId);
+  if (convError) throw convError;
 
   const { error: eventsError } = await supabase
     .from('events')

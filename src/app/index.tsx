@@ -12,19 +12,27 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Network from 'expo-network';
-import { router, useFocusEffect } from 'expo-router';
-import { ChevronDown, ChevronRight, Mic, Settings } from 'lucide-react-native';
+import { router, useFocusEffect, type Href } from 'expo-router';
+import {
+  AudioLines,
+  ChevronDown,
+  ChevronRight,
+  MessageSquare,
+  Mic,
+  Settings,
+} from 'lucide-react-native';
 
 import { SwipeableSavedRow } from '@/components/SwipeableSavedRow';
 import { useAuth } from '@/contexts/AuthContext';
 import {
-  fetchSavedItems,
+  fetchDoubtItems,
+  fetchTopicsWithCounts,
   fetchUserNotes,
   updateItemStatus,
+  type DoubtListItem,
   type NoteListItem,
-  type SavedItemRow,
+  type TopicListItem,
 } from '@/lib/notes';
-import { cancelItemReminder } from '@/lib/reminders';
 import {
   deleteLocalRecordingFile,
   enqueuePendingRecording,
@@ -38,32 +46,44 @@ import {
   type PendingRecording,
 } from '@/lib/pendingRecordings';
 import { processRecordingWithBackend } from '@/lib/processNote';
+import { cancelItemReminder } from '@/lib/reminders';
 import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
 import { formatDayHeader, formatRelativeTime } from '@/utils/dates';
 
-type Segment = 'notes' | 'saved';
+type Segment = 'notes' | 'todo' | 'doubt';
 
 interface NoteSection {
   title: string;
   data: NoteListItem[];
 }
 
-function formatItemCounts(counts: NoteListItem['counts']): string | null {
+const TAB_TITLES: Record<Segment, string> = {
+  notes: 'Notes',
+  todo: 'To Do',
+  doubt: 'Doubt',
+};
+
+function formatNoteCounts(counts: NoteListItem['counts']): string | null {
   const parts: string[] = [];
-  if (counts.learned > 0) parts.push(`${counts.learned} learned`);
-  if (counts.question > 0) {
-    parts.push(`${counts.question} ${counts.question === 1 ? 'question' : 'questions'}`);
-  }
-  if (counts.to_learn > 0) parts.push(`${counts.to_learn} to learn`);
+  if (counts.note > 0) parts.push(`${counts.note} ${counts.note === 1 ? 'note' : 'notes'}`);
+  if (counts.doubt > 0) parts.push(`${counts.doubt} ${counts.doubt === 1 ? 'doubt' : 'doubts'}`);
+  if (counts.todo > 0) parts.push(`${counts.todo} to do`);
   return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+function formatTopicCounts(topic: TopicListItem): string {
+  const noteLabel = topic.noteCount === 1 ? 'note' : 'notes';
+  const doubtLabel = topic.doubtCount === 1 ? 'doubt' : 'doubts';
+  return `${topic.noteCount} ${noteLabel} · ${topic.doubtCount} ${doubtLabel}`;
 }
 
 export default function HomeScreen() {
   const { user } = useAuth();
   const [segment, setSegment] = useState<Segment>('notes');
   const [notes, setNotes] = useState<NoteListItem[]>([]);
-  const [savedItems, setSavedItems] = useState<SavedItemRow[]>([]);
-  const [doneExpanded, setDoneExpanded] = useState(false);
+  const [topics, setTopics] = useState<TopicListItem[]>([]);
+  const [doubts, setDoubts] = useState<DoubtListItem[]>([]);
+  const [answeredExpanded, setAnsweredExpanded] = useState(false);
   const [pending, setPending] = useState<PendingRecording[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -79,15 +99,18 @@ export default function HomeScreen() {
         setPending(localPending);
 
         if (user) {
-          const [notesData, savedData] = await Promise.all([
+          const [notesData, topicsData, doubtsData] = await Promise.all([
             fetchUserNotes(user.id),
-            fetchSavedItems(user.id),
+            fetchTopicsWithCounts(user.id),
+            fetchDoubtItems(user.id),
           ]);
           setNotes(notesData);
-          setSavedItems(savedData);
+          setTopics(topicsData);
+          setDoubts(doubtsData);
         } else {
           setNotes([]);
-          setSavedItems([]);
+          setTopics([]);
+          setDoubts([]);
         }
       } catch {
         setError('Could not load notes. Pull down to try again.');
@@ -99,7 +122,6 @@ export default function HomeScreen() {
     [user]
   );
 
-  // Check for interrupted recording on mount
   useEffect(() => {
     let active = true;
     (async () => {
@@ -122,7 +144,10 @@ export default function HomeScreen() {
               text: 'Process',
               onPress: async () => {
                 const pendingId = `${Date.now()}-rec`;
-                const persistedUri = await saveRecordingToPendingDir(recoveredUri, pendingId);
+                const persistedUri = await saveRecordingToPendingDir(
+                  recoveredUri,
+                  pendingId
+                );
                 const net = await Network.getNetworkStateAsync();
                 const isOnline = Boolean(
                   net.isConnected && net.isInternetReachable !== false
@@ -157,7 +182,6 @@ export default function HomeScreen() {
     }, [loadData])
   );
 
-  // Auto-retry waiting recordings when internet connection returns
   useEffect(() => {
     if (!user) return;
     let processingQueue = false;
@@ -223,6 +247,15 @@ export default function HomeScreen() {
     return Array.from(grouped.entries()).map(([title, data]) => ({ title, data }));
   }, [notes]);
 
+  const openDoubts = useMemo(
+    () => doubts.filter((x) => x.status === 'open'),
+    [doubts]
+  );
+  const answeredDoubts = useMemo(
+    () => doubts.filter((x) => x.status === 'done'),
+    [doubts]
+  );
+
   const handleRetryPending = (item: PendingRecording) => {
     router.push({ pathname: '/processing', params: { pendingId: item.id } });
   };
@@ -232,10 +265,10 @@ export default function HomeScreen() {
     loadData(false);
   };
 
-  const handleToggleSavedDone = async (item: SavedItemRow) => {
+  const handleToggleDoubtDone = async (item: DoubtListItem) => {
     const nextStatus = item.status === 'done' ? 'open' : 'done';
-    const prev = savedItems;
-    setSavedItems((curr) =>
+    const prev = doubts;
+    setDoubts((curr) =>
       curr.map((x) => (x.id === item.id ? { ...x, status: nextStatus } : x))
     );
     try {
@@ -244,30 +277,17 @@ export default function HomeScreen() {
       }
       await updateItemStatus(item.id, nextStatus);
     } catch {
-      setSavedItems(prev);
+      setDoubts(prev);
     }
   };
 
-  const openQuestions = useMemo(
-    () => savedItems.filter((x) => x.type === 'question' && x.status === 'open'),
-    [savedItems]
-  );
-  const openToLearn = useMemo(
-    () => savedItems.filter((x) => x.type === 'to_learn' && x.status === 'open'),
-    [savedItems]
-  );
-  const doneItems = useMemo(
-    () => savedItems.filter((x) => x.status === 'done'),
-    [savedItems]
-  );
-
-  const showEmpty = !loading && notes.length === 0 && pending.length === 0 && !error;
+  const showEmptyNotes = !loading && notes.length === 0 && pending.length === 0 && !error;
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.header}>
         <Text style={styles.title} maxFontSizeMultiplier={1.4}>
-          Notes
+          {TAB_TITLES[segment]}
         </Text>
         <Pressable
           onPress={() => router.push('/settings')}
@@ -281,34 +301,42 @@ export default function HomeScreen() {
       </View>
 
       <View style={styles.segmentContainer} accessibilityRole="tablist">
-        <Pressable
-          onPress={() => setSegment('notes')}
-          style={[styles.segmentButton, segment === 'notes' && styles.segmentButtonActive]}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: segment === 'notes' }}
-          accessibilityLabel="Notes"
-        >
-          <Text
-            style={[styles.segmentText, segment === 'notes' && styles.segmentTextActive]}
-            maxFontSizeMultiplier={1.3}
-          >
-            Notes
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setSegment('saved')}
-          style={[styles.segmentButton, segment === 'saved' && styles.segmentButtonActive]}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: segment === 'saved' }}
-          accessibilityLabel="Saved"
-        >
-          <Text
-            style={[styles.segmentText, segment === 'saved' && styles.segmentTextActive]}
-            maxFontSizeMultiplier={1.3}
-          >
-            Saved
-          </Text>
-        </Pressable>
+        {(
+          [
+            { key: 'notes', label: 'Notes', count: notes.length },
+            { key: 'todo', label: 'To Do', count: topics.length },
+            { key: 'doubt', label: 'Doubt', count: openDoubts.length },
+          ] as const
+        ).map((tab) => {
+          const active = segment === tab.key;
+          return (
+            <Pressable
+              key={tab.key}
+              onPress={() => setSegment(tab.key)}
+              style={[styles.segmentButton, active && styles.segmentButtonActive]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={`${tab.label}${tab.count > 0 ? `, ${tab.count}` : ''}`}
+            >
+              <Text
+                style={[styles.segmentText, active && styles.segmentTextActive]}
+                maxFontSizeMultiplier={1.2}
+              >
+                {tab.label}
+                {tab.count > 0 ? (
+                  <Text
+                    style={[
+                      styles.segmentCount,
+                      active && styles.segmentTextActive,
+                    ]}
+                  >
+                    {` ${tab.count}`}
+                  </Text>
+                ) : null}
+              </Text>
+            </Pressable>
+          );
+        })}
       </View>
 
       {segment === 'notes' ? (
@@ -328,7 +356,7 @@ export default function HomeScreen() {
               <Text style={styles.retryText}>Try again</Text>
             </Pressable>
           </View>
-        ) : showEmpty ? (
+        ) : showEmptyNotes ? (
           <View style={styles.centerState}>
             <Text style={styles.emptyTitle} maxFontSizeMultiplier={1.4}>
               Say what's on your mind.
@@ -407,7 +435,7 @@ export default function HomeScreen() {
               </Text>
             )}
             renderItem={({ item }) => {
-              const countsText = formatItemCounts(item.counts);
+              const countsText = formatNoteCounts(item.counts);
               return (
                 <Pressable
                   onPress={() => router.push(`/note/${item.id}`)}
@@ -434,24 +462,80 @@ export default function HomeScreen() {
                   >
                     {item.clean_text}
                   </Text>
-                  {countsText ? (
+                  <View style={styles.noteFooterRow}>
                     <Text style={styles.noteCounts} maxFontSizeMultiplier={1.3}>
-                      {countsText}
+                      {countsText ?? ''}
                     </Text>
-                  ) : null}
+                    <MessageSquare
+                      size={15}
+                      color={colors.textTertiary}
+                      strokeWidth={1.5}
+                    />
+                  </View>
                 </Pressable>
               );
             }}
           />
         )
+      ) : segment === 'todo' ? (
+        loading ? (
+          <View style={styles.centerState}>
+            <ActivityIndicator color={colors.textSecondary} size="small" />
+          </View>
+        ) : topics.length === 0 ? (
+          <View style={styles.centerState}>
+            <Text style={styles.emptySubtitle} maxFontSizeMultiplier={1.4}>
+              Topics you want to learn will appear here.
+            </Text>
+          </View>
+        ) : (
+          <ScrollView
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => loadData(true)}
+                tintColor={colors.textSecondary}
+              />
+            }
+          >
+            {topics.map((topic) => {
+              const countsText = formatTopicCounts(topic);
+              const isNotStarted = topic.noteCount === 0 && topic.doubtCount === 0;
+              return (
+                <Pressable
+                  key={topic.id}
+                  onPress={() =>
+                    router.push(`/topic/${topic.id}` as Href)
+                  }
+                  style={({ pressed }) => [styles.noteCard, pressed && styles.noteCardPressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${topic.name}, ${countsText}${isNotStarted ? ', Not started' : ''}`}
+                >
+                  <Text style={styles.topicTitle} numberOfLines={1}>
+                    {topic.name}
+                  </Text>
+                  <Text style={styles.noteCounts}>{countsText}</Text>
+                  {isNotStarted ? (
+                    <Text style={styles.notStartedText}>Not started</Text>
+                  ) : null}
+                  <Text style={styles.noteTime}>
+                    Last talked {formatRelativeTime(topic.last_activity_at)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )
       ) : loading ? (
         <View style={styles.centerState}>
           <ActivityIndicator color={colors.textSecondary} size="small" />
         </View>
-      ) : savedItems.length === 0 ? (
+      ) : doubts.length === 0 ? (
         <View style={styles.centerState}>
           <Text style={styles.emptySubtitle} maxFontSizeMultiplier={1.4}>
-            Questions and topics to learn later will appear here.
+            Questions you ask will appear here.
           </Text>
         </View>
       ) : (
@@ -466,72 +550,40 @@ export default function HomeScreen() {
             />
           }
         >
-          {openQuestions.length > 0 ? (
-            <View style={styles.savedSection}>
-              <Text style={styles.sectionHeader}>Questions</Text>
-              {openQuestions.map((item) => (
-                <SwipeableSavedRow
-                  key={item.id}
-                  item={item}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/note/[id]',
-                      params: { id: item.note_id, highlightItemId: item.id },
-                    })
-                  }
-                  onToggleDone={() => handleToggleSavedDone(item)}
-                />
-              ))}
-            </View>
-          ) : null}
+          {openDoubts.map((item) => (
+            <SwipeableSavedRow
+              key={item.id}
+              item={item}
+              onPress={() => router.push(`/doubt/${item.id}` as Href)}
+              onToggleDone={() => handleToggleDoubtDone(item)}
+            />
+          ))}
 
-          {openToLearn.length > 0 ? (
-            <View style={styles.savedSection}>
-              <Text style={styles.sectionHeader}>To learn later</Text>
-              {openToLearn.map((item) => (
-                <SwipeableSavedRow
-                  key={item.id}
-                  item={item}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/note/[id]',
-                      params: { id: item.note_id, highlightItemId: item.id },
-                    })
-                  }
-                  onToggleDone={() => handleToggleSavedDone(item)}
-                />
-              ))}
-            </View>
-          ) : null}
-
-          {doneItems.length > 0 ? (
+          {answeredDoubts.length > 0 ? (
             <View style={styles.savedSection}>
               <Pressable
-                onPress={() => setDoneExpanded((prev) => !prev)}
+                onPress={() => setAnsweredExpanded((prev) => !prev)}
                 style={styles.doneHeader}
                 accessibilityRole="button"
-                accessibilityLabel={`Done, ${doneItems.length} items`}
+                accessibilityLabel={`Answered, ${answeredDoubts.length} items`}
               >
-                {doneExpanded ? (
+                {answeredExpanded ? (
                   <ChevronDown size={16} color={colors.textSecondary} strokeWidth={1.5} />
                 ) : (
                   <ChevronRight size={16} color={colors.textSecondary} strokeWidth={1.5} />
                 )}
-                <Text style={styles.doneHeaderText}>Done ({doneItems.length})</Text>
+                <Text style={styles.doneHeaderText}>
+                  Answered ({answeredDoubts.length})
+                </Text>
               </Pressable>
 
-              {doneExpanded
-                ? doneItems.map((item) => (
+              {answeredExpanded
+                ? answeredDoubts.map((item) => (
                     <SwipeableSavedRow
                       key={item.id}
                       item={item}
-                      onPress={() =>
-                        router.push({
-                          pathname: '/note/[id]',
-                          params: { id: item.note_id, highlightItemId: item.id },
-                        })
-                      }
-                      onToggleDone={() => handleToggleSavedDone(item)}
+                      onPress={() => router.push(`/doubt/${item.id}` as Href)}
+                      onToggleDone={() => handleToggleDoubtDone(item)}
                     />
                   ))
                 : null}
@@ -540,7 +592,8 @@ export default function HomeScreen() {
         </ScrollView>
       )}
 
-      <View style={styles.micWrapper} pointerEvents="box-none">
+      <View style={styles.bottomActionsRow} pointerEvents="box-none">
+        <View style={styles.sideSlot} />
         <Pressable
           onPress={() => router.push('/record')}
           style={({ pressed }) => [styles.micButton, pressed && styles.micButtonPressed]}
@@ -549,6 +602,20 @@ export default function HomeScreen() {
         >
           <Mic size={28} color={colors.accentText} strokeWidth={1.75} />
         </Pressable>
+        <View style={styles.sideSlot}>
+          <Pressable
+            onPress={() => router.push('/talk-back' as Href)}
+            style={({ pressed }) => [
+              styles.talkBackButton,
+              pressed && styles.noteCardPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Talk back"
+          >
+            <AudioLines size={20} color={colors.textPrimary} strokeWidth={1.5} />
+          </Pressable>
+          <Text style={styles.talkBackCaption}>Talk back</Text>
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -587,7 +654,7 @@ const styles = StyleSheet.create({
   },
   segmentButton: {
     flex: 1,
-    minHeight: layout.minTouchTarget - 8,
+    minHeight: layout.minTouchTarget,
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -598,6 +665,11 @@ const styles = StyleSheet.create({
   segmentText: {
     ...typography.captionMedium,
     color: colors.textSecondary,
+  },
+  segmentCount: {
+    ...typography.caption,
+    fontSize: 12,
+    color: colors.textTertiary,
   },
   segmentTextActive: {
     color: colors.accentText,
@@ -711,6 +783,11 @@ const styles = StyleSheet.create({
     ...typography.bodyMedium,
     flex: 1,
   },
+  topicTitle: {
+    ...typography.heading,
+    fontSize: 18,
+    lineHeight: 24,
+  },
   noteTime: {
     ...typography.caption,
   },
@@ -718,17 +795,34 @@ const styles = StyleSheet.create({
     ...typography.body,
     color: colors.textSecondary,
   },
+  noteFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.xs,
+  },
   noteCounts: {
     ...typography.caption,
     color: colors.textTertiary,
-    marginTop: spacing.xs,
   },
-  micWrapper: {
+  notStartedText: {
+    ...typography.caption,
+    color: colors.textTertiary,
+  },
+  bottomActionsRow: {
     position: 'absolute',
-    left: 0,
-    right: 0,
+    left: spacing.screenPadding,
+    right: spacing.screenPadding,
     bottom: spacing.xl,
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sideSlot: {
+    width: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
   },
   micButton: {
     width: layout.micButtonSize,
@@ -740,5 +834,20 @@ const styles = StyleSheet.create({
   },
   micButtonPressed: {
     opacity: 0.85,
+  },
+  talkBackButton: {
+    width: 48,
+    height: 48,
+    borderRadius: radii.pill,
+    backgroundColor: colors.background,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  talkBackCaption: {
+    ...typography.caption,
+    fontSize: 12,
+    color: colors.textSecondary,
   },
 });

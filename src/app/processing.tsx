@@ -58,7 +58,10 @@ export default function ProcessingScreen() {
     if (outcome.kind === 'success') {
       animateProgress(1);
       await removePendingRecording(pendingId);
-      router.replace({ pathname: '/note/[id]', params: { id: outcome.noteId } });
+      router.replace({
+        pathname: '/note/[id]',
+        params: { id: outcome.noteId, isNew: '1' },
+      });
       return;
     }
 
