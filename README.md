@@ -1,56 +1,113 @@
-# Welcome to your Expo app 👋
+# Samvya
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Think out loud. Remember it all.
 
-## Get started
+Samvya is a voice-first learning notes app built with Expo (React Native, TypeScript) and Supabase + Google Gemini.
 
-1. Install dependencies
+---
 
-   ```bash
-   npm install
-   ```
+## Setup Guide (Step-by-Step)
 
-2. Start the app
+Follow these steps in order. You can copy and paste every command.
 
-   ```bash
-   npx expo start
-   ```
+### 1. Prerequisites
 
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+1. Install **Node.js** (v20 or newer) from [nodejs.org](https://nodejs.org/).
+2. Install **Expo Go** on your phone:
+   - iOS: App Store → search **Expo Go**
+   - Android: Google Play Store → search **Expo Go**
+3. Install app dependencies in this folder:
 
 ```bash
-npm run reset-project
+npm install
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+---
 
-### Other setup steps
+### 2. Create a Supabase Project (Free Tier works)
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+1. Go to [supabase.com](https://supabase.com/) and sign in.
+2. Click **New project**.
+3. Choose an organization, enter **Name**: `samvya`, set a strong **Database Password** (save it somewhere safe), pick the region closest to you, and click **Create new project**.
+4. Wait ~1–2 minutes for the project to finish provisioning.
+5. In your Supabase dashboard, go to **Project Settings** (gear icon at bottom left) → **Data API** (or **API**):
+   - Copy the **Project URL** (looks like `https://abcdefghijklmno.supabase.co`).
+   - Copy the **anon / public** key.
+6. In this project folder, create a `.env` file by copying `.env.example`:
 
-## Learn more
+```bash
+cp .env.example .env
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+7. Open `.env` and paste your values:
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```env
+EXPO_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+```
 
-## Join the community
+---
 
-Join our community of developers creating universal apps.
+### 3. Run the SQL Migration
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+1. In your Supabase dashboard, click **SQL Editor** in the left sidebar.
+2. Click **New query**.
+3. Open `supabase/migrations/001_initial.sql` from this project, copy its entire contents, and paste it into the SQL Editor.
+4. Click **Run** (or press `Cmd + Enter` / `Ctrl + Enter`).
+5. Confirm it finishes with **Success**.
+
+*(Optional for faster sign-up testing: in Supabase **Authentication** → **Providers** → **Email**, you can toggle **Confirm email** off so new accounts log in immediately without waiting for a confirmation email.)*
+
+---
+
+### 4. Get a Google Gemini API Key
+
+1. Go to [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and sign in with your Google account.
+2. Click **Create API key** and copy the key.
+3. Keep it private — it will only live on Supabase Edge Functions, never in the mobile app.
+
+---
+
+### 5. Set Supabase Secrets & Deploy Edge Functions
+
+*(The Edge Functions `process-note` and `find-connections` will be added in Phases 5 and 7.)*
+
+1. Log in to the Supabase CLI and link your project (replace `YOUR_PROJECT_REF` with the ID from your Project URL, e.g. `abcdefghijklmno`):
+
+```bash
+npx supabase login
+npx supabase link --project-ref YOUR_PROJECT_REF
+```
+
+2. Set your Gemini API key and model configuration secrets:
+
+```bash
+npx supabase secrets set GEMINI_API_KEY=YOUR_GEMINI_API_KEY
+npx supabase secrets set GEMINI_MODEL=gemini-3.8-flash
+npx supabase secrets set GEMINI_EMBED_MODEL=gemini-embedding-001
+npx supabase secrets set EMBED_DIM=768
+```
+
+3. Deploy the Edge Functions:
+
+```bash
+npx supabase functions deploy process-note
+npx supabase functions deploy find-connections
+```
+
+---
+
+### 6. Run the App on Your Phone (Expo Go)
+
+1. Make sure your phone and computer are on the **same Wi-Fi network**.
+2. Start the Expo dev server:
+
+```bash
+npx expo start
+```
+
+3. Scan the QR code shown in your terminal:
+   - **iPhone**: Open the built-in **Camera** app and point it at the QR code, then tap the Expo Go banner.
+   - **Android**: Open **Expo Go** and tap **Scan QR code**.
+
+*(If your Wi-Fi blocks local connections between devices, run `npx expo start --tunnel` instead.)*
