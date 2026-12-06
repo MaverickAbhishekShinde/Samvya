@@ -19,7 +19,7 @@ import {
 import { Mic, Send, Square } from 'lucide-react-native';
 
 import { transcribeChatAudio } from '@/lib/chat';
-import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
+import { colors, layout, radii, shadows, spacing, typography } from '@/theme/tokens';
 
 const CHAT_RECORD_OPTIONS: RecordingOptions = {
   extension: '.m4a',
@@ -119,24 +119,6 @@ export function ChatInputBar({
 
   return (
     <View style={styles.bar}>
-      <TextInput
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={
-          recording
-            ? 'Listening… tap mic to finish'
-            : transcribing
-              ? 'Transcribing…'
-              : placeholder
-        }
-        placeholderTextColor={colors.textTertiary}
-        multiline
-        maxLength={2000}
-        editable={!disabled && !recording && !transcribing}
-        style={styles.input}
-        accessibilityLabel={placeholder}
-      />
-
       <Pressable
         onPress={handleMicPress}
         disabled={disabled || transcribing}
@@ -145,23 +127,43 @@ export function ChatInputBar({
         accessibilityLabel={recording ? 'Stop recording' : 'Voice input'}
       >
         {transcribing ? (
-          <ActivityIndicator size="small" color={colors.textSecondary} />
+          <ActivityIndicator size="small" color={colors.accentText} />
         ) : recording ? (
           <Square size={15} color={colors.accentText} strokeWidth={1.75} />
         ) : (
-          <Mic size={20} color={colors.textPrimary} strokeWidth={1.5} />
+          <Mic size={19} color={colors.accentText} strokeWidth={1.75} />
         )}
       </Pressable>
 
-      <Pressable
-        onPress={onSend}
-        disabled={!canSend}
-        style={[styles.sendButton, !canSend && styles.sendDisabled]}
-        accessibilityRole="button"
-        accessibilityLabel="Send message"
-      >
-        <Send size={16} color={colors.accentText} strokeWidth={1.75} />
-      </Pressable>
+      <View style={styles.inputPill}>
+        <TextInput
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={
+            recording
+              ? 'Listening… tap mic to finish'
+              : transcribing
+                ? 'Transcribing…'
+                : placeholder
+          }
+          placeholderTextColor={colors.textTertiary}
+          multiline
+          maxLength={2000}
+          editable={!disabled && !recording && !transcribing}
+          style={styles.input}
+          accessibilityLabel={placeholder}
+        />
+
+        <Pressable
+          onPress={onSend}
+          disabled={!canSend}
+          style={[styles.sendButton, !canSend && styles.sendDisabled]}
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
+        >
+          <Send size={15} color={canSend ? colors.textPrimary : colors.textTertiary} strokeWidth={1.75} />
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -177,38 +179,47 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     backgroundColor: colors.background,
   },
+  inputPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    backgroundColor: colors.background,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    borderRadius: radii.card + 8,
+    paddingLeft: spacing.md,
+    paddingRight: 4,
+    paddingVertical: 2,
+    ...shadows.pill,
+  },
   input: {
     flex: 1,
     ...typography.body,
-    minHeight: layout.minTouchTarget,
+    minHeight: layout.minTouchTarget - 4,
     maxHeight: 110,
-    backgroundColor: colors.surface,
-    borderWidth: layout.borderWidth,
-    borderColor: colors.border,
-    borderRadius: radii.card + 6,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
+    paddingVertical: spacing.sm,
     color: colors.textPrimary,
   },
   micButton: {
     width: layout.minTouchTarget,
     height: layout.minTouchTarget,
     borderRadius: radii.pill,
+    backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
+    ...shadows.pill,
   },
   micButtonRecording: {
-    backgroundColor: colors.accent,
+    opacity: 0.78,
   },
   sendButton: {
-    width: layout.minTouchTarget,
-    height: layout.minTouchTarget,
+    width: layout.minTouchTarget - 6,
+    height: layout.minTouchTarget - 4,
     borderRadius: radii.pill,
-    backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sendDisabled: {
-    opacity: 0.3,
+    opacity: 0.4,
   },
 });

@@ -5,7 +5,7 @@ import * as Speech from 'expo-speech';
 import { Plus, Square, Volume2 } from 'lucide-react-native';
 
 import { logListenTapped } from '@/lib/chat';
-import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
+import { colors, layout, radii, shadows, spacing, typography } from '@/theme/tokens';
 import type { MessageRow } from '@/types/database';
 
 interface ChatMessageListProps {
@@ -161,29 +161,32 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   userBubble: {
-    maxWidth: '82%',
-    backgroundColor: colors.surface,
+    maxWidth: '84%',
+    backgroundColor: colors.accent,
     borderRadius: radii.card,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    borderWidth: layout.borderWidth,
-    borderColor: colors.border,
+    paddingVertical: spacing.sm + 4,
+    ...shadows.pill,
   },
   userText: {
     ...typography.body,
+    color: colors.accentText,
   },
   assistantRow: {
-    gap: spacing.sm,
+    backgroundColor: colors.background,
+    borderRadius: radii.card,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    padding: spacing.md,
+    gap: spacing.sm + 2,
+    ...shadows.card,
   },
   assistantText: {
     ...typography.reading,
   },
   assistantFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
+    gap: spacing.sm,
+    paddingTop: spacing.xs,
   },
   sourcesWrap: {
     flexDirection: 'row',
@@ -192,13 +195,13 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   sourceChip: {
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 6,
+    paddingHorizontal: spacing.sm + 4,
+    paddingVertical: 5,
     borderRadius: radii.pill,
     backgroundColor: colors.surface,
     borderWidth: layout.borderWidth,
     borderColor: colors.border,
-    minHeight: 36,
+    minHeight: 32,
     justifyContent: 'center',
   },
   sourceChipText: {
@@ -209,17 +212,22 @@ const styles = StyleSheet.create({
   listenButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    minHeight: layout.minTouchTarget - 10,
-    paddingHorizontal: spacing.xs,
+    gap: 5,
+    minHeight: 34,
+    paddingHorizontal: spacing.sm + 4,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
   },
   replyControls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
+    gap: spacing.sm,
   },
   listenText: {
-    ...typography.caption,
+    ...typography.captionMedium,
+    fontSize: 12,
     color: colors.textSecondary,
   },
   thinkingText: {

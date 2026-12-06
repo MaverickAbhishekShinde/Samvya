@@ -52,7 +52,7 @@ import {
   type PendingRecording,
 } from '@/lib/pendingRecordings';
 import { processRecordingWithBackend } from '@/lib/processNote';
-import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
+import { colors, layout, radii, shadows, spacing, typography } from '@/theme/tokens';
 import { formatDayHeader, formatRelativeTime } from '@/utils/dates';
 
 type Segment = 'home' | 'topics';
@@ -464,15 +464,21 @@ export default function HomeScreen() {
                   What are you learning right now?
                 </Text>
                 <View style={styles.promptsList}>
-                  <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
-                    I finally understand why…
-                  </Text>
-                  <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
-                    I'm confused about…
-                  </Text>
-                  <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
-                    I need to learn…
-                  </Text>
+                  <View style={styles.promptPill}>
+                    <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
+                      “I finally understand why…”
+                    </Text>
+                  </View>
+                  <View style={styles.promptPill}>
+                    <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
+                      “I'm confused about…”
+                    </Text>
+                  </View>
+                  <View style={styles.promptPill}>
+                    <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
+                      “I need to learn…”
+                    </Text>
+                  </View>
                 </View>
               </View>
             ) : (
@@ -497,6 +503,11 @@ export default function HomeScreen() {
                               {openDoubts.length} open{' '}
                               {openDoubts.length === 1 ? 'question' : 'questions'}
                             </Text>
+                            <ChevronRight
+                              size={15}
+                              color={colors.textTertiary}
+                              strokeWidth={1.5}
+                            />
                           </Pressable>
 
                           <Pressable
@@ -792,15 +803,14 @@ export default function HomeScreen() {
           <Pressable
             onPress={() => router.push('/ask' as Href)}
             style={({ pressed }) => [
-              styles.askButton,
+              styles.askPillButton,
               pressed && styles.noteCardPressed,
             ]}
             accessibilityRole="button"
             accessibilityLabel="Ask"
           >
-            <MessageSquare size={20} color={colors.textPrimary} strokeWidth={1.5} />
+            <Text style={styles.askPillText}>Ask</Text>
           </Pressable>
-          <Text style={styles.askCaption}>Ask</Text>
         </View>
       </View>
       <DoubtSheet
@@ -847,13 +857,14 @@ const styles = StyleSheet.create({
   },
   segmentButton: {
     flex: 1,
-    minHeight: layout.minTouchTarget,
+    minHeight: layout.minTouchTarget - 4,
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   segmentButtonActive: {
-    backgroundColor: colors.accent,
+    backgroundColor: colors.background,
+    ...shadows.pill,
   },
   segmentText: {
     ...typography.captionMedium,
@@ -865,7 +876,7 @@ const styles = StyleSheet.create({
     color: colors.textTertiary,
   },
   segmentTextActive: {
-    color: colors.accentText,
+    color: colors.textPrimary,
   },
   filterRow: {
     flexDirection: 'row',
@@ -896,20 +907,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: spacing.xs,
+    backgroundColor: colors.background,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    borderRadius: radii.card,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    marginBottom: spacing.sm,
+    ...shadows.card,
   },
   openQuestionsBanner: {
-    minHeight: layout.minTouchTarget - 8,
-    justifyContent: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: layout.minTouchTarget - 6,
+    paddingRight: spacing.sm,
   },
   openQuestionsBannerText: {
-    ...typography.caption,
-    color: colors.textSecondary,
+    ...typography.bodyMedium,
+    fontSize: 15,
+    color: colors.textPrimary,
   },
   askNowButton: {
-    minHeight: layout.minTouchTarget - 8,
+    minHeight: 34,
     justifyContent: 'center',
-    paddingLeft: spacing.md,
+    paddingHorizontal: spacing.sm + 4,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
   },
   askNowText: {
     ...typography.captionMedium,
@@ -936,9 +963,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
+  promptPill: {
+    paddingHorizontal: spacing.md + 4,
+    paddingVertical: spacing.sm + 2,
+    borderRadius: radii.pill,
+    backgroundColor: colors.background,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    ...shadows.pill,
+  },
   promptLine: {
-    ...typography.body,
-    color: colors.textTertiary,
+    ...typography.caption,
+    fontSize: 14,
+    color: colors.textSecondary,
   },
   errorText: {
     ...typography.body,
@@ -1003,13 +1040,14 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   noteCard: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.background,
     borderWidth: layout.borderWidth,
     borderColor: colors.border,
     borderRadius: radii.card,
     padding: spacing.md,
     marginBottom: spacing.sm,
     gap: spacing.xs,
+    ...shadows.card,
   },
   noteCardPressed: {
     opacity: 0.75,
@@ -1072,23 +1110,24 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
+    ...shadows.floating,
   },
   micButtonPressed: {
     opacity: 0.85,
   },
-  askButton: {
-    width: 48,
-    height: 48,
+  askPillButton: {
+    minHeight: 42,
+    paddingHorizontal: spacing.md + 2,
     borderRadius: radii.pill,
     backgroundColor: colors.background,
     borderWidth: layout.borderWidth,
     borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
+    ...shadows.pill,
   },
-  askCaption: {
-    ...typography.caption,
-    fontSize: 12,
-    color: colors.textSecondary,
+  askPillText: {
+    ...typography.captionMedium,
+    color: colors.textPrimary,
   },
 });

@@ -29,7 +29,7 @@ import {
 import { deleteItem, reopenDoubt, resolveDoubt } from '@/lib/notes';
 import { cancelItemReminder } from '@/lib/reminders';
 import { supabase } from '@/lib/supabase';
-import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
+import { colors, layout, radii, shadows, spacing, typography } from '@/theme/tokens';
 import type { MessageRow } from '@/types/database';
 import { formatDayHeader } from '@/utils/dates';
 import { navigateBackOrHome } from '@/utils/navigation';
@@ -665,10 +665,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.screenPadding,
-    paddingVertical: spacing.xs + 2,
+    paddingVertical: spacing.sm,
     borderTopWidth: layout.borderWidth,
     borderTopColor: colors.border,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.background,
     gap: spacing.sm,
   },
   clearPromptText: {
@@ -712,20 +712,22 @@ const styles = StyleSheet.create({
   undoLinkText: {
     ...typography.captionMedium,
     color: colors.textPrimary,
+    textDecorationLine: 'underline',
   },
   suggestionsRow: {
     paddingHorizontal: spacing.screenPadding,
-    paddingVertical: spacing.xs,
+    paddingVertical: spacing.xs + 2,
     gap: spacing.sm,
   },
   suggestionChip: {
-    minHeight: layout.minTouchTarget,
+    minHeight: layout.minTouchTarget - 4,
     paddingHorizontal: spacing.md,
     borderRadius: radii.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.background,
     borderWidth: layout.borderWidth,
     borderColor: colors.border,
     justifyContent: 'center',
+    ...shadows.pill,
   },
   suggestionChipText: {
     ...typography.captionMedium,
