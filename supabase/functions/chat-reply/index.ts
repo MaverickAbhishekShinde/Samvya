@@ -288,7 +288,7 @@ Deno.serve(async (req) => {
         date: formatShortDate(it.note_recorded_at),
       }));
 
-    // Handle Topic Handoff if learner committed to a topic in home scope
+    // Handle Topic Handoff only when matching an existing topic (never create a new topic from chat)
     let focusTopic: { id: string; name: string } | null = null;
     if (conversation.scope_type === 'home') {
       const topicById = new Map(existingTopics.map((t) => [t.id, t]));
@@ -309,24 +309,6 @@ Deno.serve(async (req) => {
           const existing = topicByLower.get(cleanName.toLowerCase());
           if (existing) {
             focusTopic = existing;
-          } else {
-            const { data: created } = await supabase
-              .from('topics')
-              .insert({
-                user_id: user.id,
-                name: cleanName,
-                last_activity_at: new Date().toISOString(),
-              })
-              .select('id, name')
-              .single();
-            if (created) {
-              focusTopic = created as { id: string; name: string };
-              await supabase.from('events').insert({
-                user_id: user.id,
-                name: 'topic_created',
-                props: { topic_id: created.id, name: created.name },
-              });
-            }
           }
         }
       }

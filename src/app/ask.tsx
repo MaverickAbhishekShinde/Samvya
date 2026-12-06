@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -10,8 +11,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
-import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-react-native';
+import { router, useLocalSearchParams, type Href } from 'expo-router';
+import { ArrowLeft, ChevronDown, ChevronUp, MoreHorizontal } from 'lucide-react-native';
 
 import { ChatInputBar } from '@/components/ChatInputBar';
 import { ChatMessageList } from '@/components/ChatMessageList';
@@ -23,6 +24,7 @@ import {
   sendChatReply,
   type UsedContextNote,
 } from '@/lib/chat';
+import { supabase } from '@/lib/supabase';
 import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
 import type { MessageRow } from '@/types/database';
 import { formatDayHeader } from '@/utils/dates';
@@ -152,6 +154,17 @@ export default function AskScreen() {
       setThinking(true);
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
 
+      if (!isRetry) {
+        supabase
+          .from('events')
+          .insert({
+            user_id: user.id,
+            name: 'ask_message_sent',
+            props: { conversation_id: activeConvId },
+          })
+          .then(() => {});
+      }
+
       try {
         const res = await sendChatReply({
           conversationId: activeConvId,
@@ -206,6 +219,23 @@ export default function AskScreen() {
     }
   };
 
+  const handleOpenMenu = () => {
+    const hasUserTurns = messages.some((m) => m.role === 'user');
+    Alert.alert('Options', undefined, [
+      {
+        text: 'Save what I said as a note',
+        onPress: () => {
+          if (!hasUserTurns || !conversationId) {
+            Alert.alert('Nothing to save yet', 'Send a message first.');
+            return;
+          }
+          router.push(`/wrap-up/${conversationId}` as Href);
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
   if (loading) {
     return (
       <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -244,15 +274,26 @@ export default function AskScreen() {
             <ArrowLeft size={22} color={colors.textPrimary} strokeWidth={1.5} />
           </Pressable>
           <Text style={styles.headerTitle}>Ask</Text>
-          <Pressable
-            onPress={handleNewChat}
-            disabled={thinking}
-            style={styles.newChatButton}
-            accessibilityRole="button"
-            accessibilityLabel="New chat"
-          >
-            <Text style={styles.newChatText}>New chat</Text>
-          </Pressable>
+          <View style={styles.headerRight}>
+            <Pressable
+              onPress={handleNewChat}
+              disabled={thinking}
+              style={styles.newChatButton}
+              accessibilityRole="button"
+              accessibilityLabel="New chat"
+            >
+              <Text style={styles.newChatText}>New chat</Text>
+            </Pressable>
+            <Pressable
+              onPress={handleOpenMenu}
+              disabled={thinking}
+              style={styles.menuButton}
+              accessibilityRole="button"
+              accessibilityLabel="Ask options"
+            >
+              <MoreHorizontal size={20} color={colors.textPrimary} strokeWidth={1.5} />
+            </Pressable>
+          </View>
         </View>
 
         {usedNotes.length > 0 || focusTopicName ? (
@@ -382,12 +423,21 @@ const styles = StyleSheet.create({
   headerTitle: {
     ...typography.bodyMedium,
   },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   newChatButton: {
-    minWidth: 72,
     minHeight: layout.minTouchTarget,
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xs,
+  },
+  menuButton: {
+    width: layout.minTouchTarget,
+    height: layout.minTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   newChatText: {
     ...typography.captionMedium,

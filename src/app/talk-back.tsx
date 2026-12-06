@@ -175,10 +175,6 @@ export default function TalkBackScreen() {
         playsInSilentMode: true,
       }).catch(() => {});
     }
-    if (userTurnsCount >= 2 && conversationId) {
-      router.replace(`/wrap-up/${conversationId}` as Href);
-      return;
-    }
     navigateBackOrHome();
   };
 
