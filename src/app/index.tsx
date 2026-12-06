@@ -68,7 +68,7 @@ function formatNoteCounts(counts: NoteListItem['counts']): string | null {
   const parts: string[] = [];
   if (counts.note > 0) parts.push(`${counts.note} ${counts.note === 1 ? 'note' : 'notes'}`);
   if (counts.doubt > 0) parts.push(`${counts.doubt} ${counts.doubt === 1 ? 'doubt' : 'doubts'}`);
-  if (counts.todo > 0) parts.push(`${counts.todo} to do`);
+  if (counts.todo > 0) parts.push(`${counts.todo} to learn`);
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 

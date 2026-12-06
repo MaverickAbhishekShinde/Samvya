@@ -7,13 +7,13 @@ import type { ItemRow, ItemType } from '@/types/database';
 const TYPE_OPTIONS: { type: ItemType; title: string; subtitle: string }[] = [
   { type: 'note', title: 'Note', subtitle: 'Something you understood' },
   { type: 'doubt', title: 'Doubt', subtitle: 'A question you have' },
-  { type: 'todo', title: 'To Do', subtitle: 'A topic to learn' },
+  { type: 'todo', title: 'To learn', subtitle: 'A topic to learn' },
 ];
 
 export const ITEM_TYPE_LABEL: Record<ItemType, string> = {
   note: 'Note',
   doubt: 'Doubt',
-  todo: 'To Do',
+  todo: 'To learn',
 };
 
 interface ChangeTypeSheetProps {

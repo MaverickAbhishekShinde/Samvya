@@ -60,7 +60,7 @@ const NOTE_SUGGESTIONS = [
 const GROUP_META: { type: ItemType; label: string }[] = [
   { type: 'note', label: 'Notes' },
   { type: 'doubt', label: 'Doubts' },
-  { type: 'todo', label: 'To Do' },
+  { type: 'todo', label: 'To learn' },
 ];
 
 function renderHighlightedText(text: string, quote: string | null) {
