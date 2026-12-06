@@ -98,8 +98,27 @@ export default function HomeScreen() {
       setError(null);
 
       try {
-        const localPending = await getPendingRecordings();
-        setPending(localPending);
+        const rawPending = await getPendingRecordings();
+        const nowMs = Date.now();
+        const cleanedPending: PendingRecording[] = [];
+        for (const item of rawPending) {
+          if (!localFileExistsWithData(item.fileUri)) {
+            await removePendingRecording(item.id);
+            continue;
+          }
+          // If a recording has been stuck in 'processing' while back on Home, mark it retryable
+          if (
+            item.status === 'processing' &&
+            nowMs - new Date(item.recordedAt).getTime() > 45_000
+          ) {
+            const updated = { ...item, status: 'failed' as const };
+            await updatePendingRecording(item.id, { status: 'failed' });
+            cleanedPending.push(updated);
+          } else {
+            cleanedPending.push(item);
+          }
+        }
+        setPending(cleanedPending);
 
         if (user) {
           const [notesData, topicsData, doubtsData] = await Promise.all([
@@ -500,8 +519,7 @@ export default function HomeScreen() {
                                     </Pressable>
                                   </View>
                                 </>
-                              ) : item.status === 'failed' ||
-                                item.status === 'waiting_connection' ? (
+                              ) : (
                                 <View style={styles.pendingActions}>
                                   <Pressable
                                     onPress={() => handleRetryPending(item)}
@@ -522,7 +540,7 @@ export default function HomeScreen() {
                                     </Text>
                                   </Pressable>
                                 </View>
-                              ) : null}
+                              )}
                             </View>
                           ))}
                         </View>
