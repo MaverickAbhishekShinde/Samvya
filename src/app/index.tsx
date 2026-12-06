@@ -14,18 +14,27 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Network from 'expo-network';
 import { router, useFocusEffect, type Href } from 'expo-router';
 import {
+  ChevronDown,
+  ChevronRight,
   MessageSquare,
   Mic,
   Settings,
 } from 'lucide-react-native';
 
+import { DoubtSheet, type DoubtSheetItem } from '@/components/DoubtSheet';
+import { SwipeableSavedRow } from '@/components/SwipeableSavedRow';
 import { useAuth } from '@/contexts/AuthContext';
+import { createScopedConversation } from '@/lib/chat';
 import {
+  fetchDoubtItems,
   fetchTopicsWithCounts,
   fetchUserNotes,
+  updateItemStatus,
+  type DoubtListItem,
   type NoteListItem,
   type TopicListItem,
 } from '@/lib/notes';
+import { cancelItemReminder } from '@/lib/reminders';
 import {
   deleteLocalRecordingFile,
   enqueuePendingRecording,
@@ -43,6 +52,7 @@ import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
 import { formatDayHeader, formatRelativeTime } from '@/utils/dates';
 
 type Segment = 'home' | 'topics';
+type HomeFilter = 'all' | 'open_questions';
 
 interface NoteSection {
   title: string;
@@ -71,8 +81,12 @@ function formatTopicCounts(topic: TopicListItem): string {
 export default function HomeScreen() {
   const { user } = useAuth();
   const [segment, setSegment] = useState<Segment>('home');
+  const [homeFilter, setHomeFilter] = useState<HomeFilter>('all');
   const [notes, setNotes] = useState<NoteListItem[]>([]);
   const [topics, setTopics] = useState<TopicListItem[]>([]);
+  const [doubts, setDoubts] = useState<DoubtListItem[]>([]);
+  const [answeredExpanded, setAnsweredExpanded] = useState(false);
+  const [selectedDoubt, setSelectedDoubt] = useState<DoubtSheetItem | null>(null);
   const [pending, setPending] = useState<PendingRecording[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -88,15 +102,18 @@ export default function HomeScreen() {
         setPending(localPending);
 
         if (user) {
-          const [notesData, topicsData] = await Promise.all([
+          const [notesData, topicsData, doubtsData] = await Promise.all([
             fetchUserNotes(user.id),
             fetchTopicsWithCounts(user.id),
+            fetchDoubtItems(user.id),
           ]);
           setNotes(notesData);
           setTopics(topicsData);
+          setDoubts(doubtsData);
         } else {
           setNotes([]);
           setTopics([]);
+          setDoubts([]);
         }
       } catch {
         setError('Could not load notes. Pull down to try again.');
@@ -233,6 +250,45 @@ export default function HomeScreen() {
     return Array.from(grouped.entries()).map(([title, data]) => ({ title, data }));
   }, [notes]);
 
+  const openDoubts = useMemo(
+    () => doubts.filter((x) => x.status === 'open'),
+    [doubts]
+  );
+  const answeredDoubts = useMemo(
+    () => doubts.filter((x) => x.status === 'done'),
+    [doubts]
+  );
+
+  const handleToggleDoubtDone = async (item: { id: string; status: string }) => {
+    const nextStatus = item.status === 'done' ? 'open' : 'done';
+    const prev = doubts;
+    setDoubts((curr) =>
+      curr.map((x) => (x.id === item.id ? { ...x, status: nextStatus } : x))
+    );
+    try {
+      if (nextStatus === 'done') {
+        await cancelItemReminder(item.id);
+      }
+      await updateItemStatus(item.id, nextStatus);
+    } catch {
+      setDoubts(prev);
+    }
+  };
+
+  const handleTalkDoubtThrough = async (doubt: DoubtSheetItem) => {
+    if (!user) return;
+    const conv = await createScopedConversation({
+      userId: user.id,
+      scopeType: 'doubt',
+      scopeId: doubt.id,
+    });
+    setSelectedDoubt(null);
+    router.push({
+      pathname: '/chat/[id]' as never,
+      params: { id: conv.id, initialMessage: doubt.text },
+    });
+  };
+
   const handleRetryPending = (item: PendingRecording) => {
     router.push({ pathname: '/processing', params: { pendingId: item.id } });
   };
@@ -290,143 +346,271 @@ export default function HomeScreen() {
       </View>
 
       {segment === 'home' ? (
-        loading ? (
-          <View style={styles.centerState}>
-            <ActivityIndicator color={colors.textSecondary} size="small" />
+        <>
+          <View style={styles.filterRow}>
+            {(
+              [
+                { key: 'all', label: 'All' },
+                { key: 'open_questions', label: 'Open questions' },
+              ] as const
+            ).map((chip) => {
+              const active = homeFilter === chip.key;
+              return (
+                <Pressable
+                  key={chip.key}
+                  onPress={() => setHomeFilter(chip.key)}
+                  style={[styles.filterChip, active && styles.filterChipActive]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={chip.label}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      active && styles.filterChipTextActive,
+                    ]}
+                  >
+                    {chip.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
-        ) : error && notes.length === 0 && pending.length === 0 ? (
-          <View style={styles.centerState}>
-            <Text style={styles.errorText}>{error}</Text>
-            <Pressable
-              onPress={() => loadData(true)}
-              style={styles.retryButton}
-              accessibilityRole="button"
-              accessibilityLabel="Try again"
-            >
-              <Text style={styles.retryText}>Try again</Text>
-            </Pressable>
-          </View>
-        ) : showEmptyNotes ? (
-          <View style={styles.centerState}>
-            <Text style={styles.emptyTitle} maxFontSizeMultiplier={1.4}>
-              Say what's on your mind.
-            </Text>
-            <View style={styles.promptsList}>
-              <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
-                I finally understand why…
-              </Text>
-              <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
-                I'm confused about…
-              </Text>
-              <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
-                I need to learn…
-              </Text>
-            </View>
-          </View>
-        ) : (
-          <SectionList
-            sections={sections}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={styles.listContent}
-            stickySectionHeadersEnabled={false}
-            showsVerticalScrollIndicator={false}
-            ListHeaderComponent={
-              pending.length > 0 ? (
-                <View style={styles.pendingList}>
-                  {pending.map((item) => (
-                    <View key={item.id} style={styles.noteCard}>
-                      <View style={styles.noteCardHeader}>
-                        <Text style={styles.noteTitle}>
-                          {item.status === 'waiting_connection'
-                            ? 'Waiting for connection'
-                            : item.status === 'failed'
-                              ? "Couldn't process this. Try again"
-                              : 'Processing…'}
-                        </Text>
-                        <Text style={styles.noteTime}>
-                          {formatRelativeTime(item.recordedAt)}
-                        </Text>
-                      </View>
-                      {item.status === 'failed' || item.status === 'waiting_connection' ? (
-                        <View style={styles.pendingActions}>
-                          <Pressable
-                            onPress={() => handleRetryPending(item)}
-                            style={styles.pendingActionButton}
-                            accessibilityRole="button"
-                            accessibilityLabel="Retry processing"
-                          >
-                            <Text style={styles.pendingActionText}>Retry</Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => handleDiscardPending(item)}
-                            style={styles.pendingActionButton}
-                            accessibilityRole="button"
-                            accessibilityLabel="Discard recording"
-                          >
-                            <Text style={styles.pendingDiscardText}>Discard</Text>
-                          </Pressable>
+
+          {homeFilter === 'all' ? (
+            loading ? (
+              <View style={styles.centerState}>
+                <ActivityIndicator color={colors.textSecondary} size="small" />
+              </View>
+            ) : error && notes.length === 0 && pending.length === 0 ? (
+              <View style={styles.centerState}>
+                <Text style={styles.errorText}>{error}</Text>
+                <Pressable
+                  onPress={() => loadData(true)}
+                  style={styles.retryButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Try again"
+                >
+                  <Text style={styles.retryText}>Try again</Text>
+                </Pressable>
+              </View>
+            ) : showEmptyNotes ? (
+              <View style={styles.centerState}>
+                <Text style={styles.emptyTitle} maxFontSizeMultiplier={1.4}>
+                  Say what's on your mind.
+                </Text>
+                <View style={styles.promptsList}>
+                  <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
+                    I finally understand why…
+                  </Text>
+                  <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
+                    I'm confused about…
+                  </Text>
+                  <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
+                    I need to learn…
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <SectionList
+                sections={sections}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={styles.listContent}
+                stickySectionHeadersEnabled={false}
+                showsVerticalScrollIndicator={false}
+                ListHeaderComponent={
+                  openDoubts.length > 0 || pending.length > 0 ? (
+                    <View>
+                      {openDoubts.length > 0 ? (
+                        <Pressable
+                          onPress={() => setHomeFilter('open_questions')}
+                          style={styles.openQuestionsBanner}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${openDoubts.length} open ${openDoubts.length === 1 ? 'question' : 'questions'}`}
+                        >
+                          <Text style={styles.openQuestionsBannerText}>
+                            {openDoubts.length} open{' '}
+                            {openDoubts.length === 1 ? 'question' : 'questions'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+
+                      {pending.length > 0 ? (
+                        <View style={styles.pendingList}>
+                          {pending.map((item) => (
+                            <View key={item.id} style={styles.noteCard}>
+                              <View style={styles.noteCardHeader}>
+                                <Text style={styles.noteTitle}>
+                                  {item.status === 'waiting_connection'
+                                    ? 'Waiting for connection'
+                                    : item.status === 'failed'
+                                      ? "Couldn't process this. Try again"
+                                      : 'Processing…'}
+                                </Text>
+                                <Text style={styles.noteTime}>
+                                  {formatRelativeTime(item.recordedAt)}
+                                </Text>
+                              </View>
+                              {item.status === 'failed' ||
+                              item.status === 'waiting_connection' ? (
+                                <View style={styles.pendingActions}>
+                                  <Pressable
+                                    onPress={() => handleRetryPending(item)}
+                                    style={styles.pendingActionButton}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Retry processing"
+                                  >
+                                    <Text style={styles.pendingActionText}>Retry</Text>
+                                  </Pressable>
+                                  <Pressable
+                                    onPress={() => handleDiscardPending(item)}
+                                    style={styles.pendingActionButton}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Discard recording"
+                                  >
+                                    <Text style={styles.pendingDiscardText}>
+                                      Discard
+                                    </Text>
+                                  </Pressable>
+                                </View>
+                              ) : null}
+                            </View>
+                          ))}
                         </View>
                       ) : null}
                     </View>
-                  ))}
-                </View>
-              ) : undefined
-            }
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={() => loadData(true)}
-                tintColor={colors.textSecondary}
-              />
-            }
-            renderSectionHeader={({ section }) => (
-              <Text style={styles.sectionHeader} maxFontSizeMultiplier={1.3}>
-                {section.title}
-              </Text>
-            )}
-            renderItem={({ item }) => {
-              const countsText = formatNoteCounts(item.counts);
-              return (
-                <Pressable
-                  onPress={() => router.push(`/note/${item.id}`)}
-                  style={({ pressed }) => [styles.noteCard, pressed && styles.noteCardPressed]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${item.title}, ${formatRelativeTime(item.recorded_at)}`}
-                >
-                  <View style={styles.noteCardHeader}>
-                    <Text
-                      style={styles.noteTitle}
-                      numberOfLines={1}
-                      maxFontSizeMultiplier={1.3}
-                    >
-                      {item.title}
-                    </Text>
-                    <Text style={styles.noteTime} maxFontSizeMultiplier={1.3}>
-                      {formatRelativeTime(item.recorded_at)}
-                    </Text>
-                  </View>
-                  <Text
-                    style={styles.notePreview}
-                    numberOfLines={2}
-                    maxFontSizeMultiplier={1.3}
-                  >
-                    {item.clean_text}
+                  ) : undefined
+                }
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshing}
+                    onRefresh={() => loadData(true)}
+                    tintColor={colors.textSecondary}
+                  />
+                }
+                renderSectionHeader={({ section }) => (
+                  <Text style={styles.sectionHeader} maxFontSizeMultiplier={1.3}>
+                    {section.title}
                   </Text>
-                  <View style={styles.noteFooterRow}>
-                    <Text style={styles.noteCounts} maxFontSizeMultiplier={1.3}>
-                      {countsText ?? ''}
+                )}
+                renderItem={({ item }) => {
+                  const countsText = formatNoteCounts(item.counts);
+                  return (
+                    <Pressable
+                      onPress={() => router.push(`/note/${item.id}`)}
+                      style={({ pressed }) => [
+                        styles.noteCard,
+                        pressed && styles.noteCardPressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${item.title}, ${formatRelativeTime(item.recorded_at)}`}
+                    >
+                      <View style={styles.noteCardHeader}>
+                        <Text
+                          style={styles.noteTitle}
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={1.3}
+                        >
+                          {item.title}
+                        </Text>
+                        <Text style={styles.noteTime} maxFontSizeMultiplier={1.3}>
+                          {formatRelativeTime(item.recorded_at)}
+                        </Text>
+                      </View>
+                      <Text
+                        style={styles.notePreview}
+                        numberOfLines={2}
+                        maxFontSizeMultiplier={1.3}
+                      >
+                        {item.clean_text}
+                      </Text>
+                      <View style={styles.noteFooterRow}>
+                        <Text style={styles.noteCounts} maxFontSizeMultiplier={1.3}>
+                          {countsText ?? ''}
+                        </Text>
+                        <MessageSquare
+                          size={15}
+                          color={colors.textTertiary}
+                          strokeWidth={1.5}
+                        />
+                      </View>
+                    </Pressable>
+                  );
+                }}
+              />
+            )
+          ) : loading ? (
+            <View style={styles.centerState}>
+              <ActivityIndicator color={colors.textSecondary} size="small" />
+            </View>
+          ) : doubts.length === 0 ? (
+            <View style={styles.centerState}>
+              <Text style={styles.emptySubtitle} maxFontSizeMultiplier={1.4}>
+                Questions you ask will appear here.
+              </Text>
+            </View>
+          ) : (
+            <ScrollView
+              contentContainerStyle={styles.listContent}
+              showsVerticalScrollIndicator={false}
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={() => loadData(true)}
+                  tintColor={colors.textSecondary}
+                />
+              }
+            >
+              {openDoubts.map((item) => (
+                <SwipeableSavedRow
+                  key={item.id}
+                  item={item}
+                  onPress={() => setSelectedDoubt(item)}
+                  onToggleDone={() => handleToggleDoubtDone(item)}
+                />
+              ))}
+
+              {answeredDoubts.length > 0 ? (
+                <View style={styles.savedSection}>
+                  <Pressable
+                    onPress={() => setAnsweredExpanded((prev) => !prev)}
+                    style={styles.doneHeader}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Answered, ${answeredDoubts.length} items`}
+                  >
+                    {answeredExpanded ? (
+                      <ChevronDown
+                        size={16}
+                        color={colors.textSecondary}
+                        strokeWidth={1.5}
+                      />
+                    ) : (
+                      <ChevronRight
+                        size={16}
+                        color={colors.textSecondary}
+                        strokeWidth={1.5}
+                      />
+                    )}
+                    <Text style={styles.doneHeaderText}>
+                      Answered ({answeredDoubts.length})
                     </Text>
-                    <MessageSquare
-                      size={15}
-                      color={colors.textTertiary}
-                      strokeWidth={1.5}
-                    />
-                  </View>
-                </Pressable>
-              );
-            }}
-          />
-        )
+                  </Pressable>
+
+                  {answeredExpanded
+                    ? answeredDoubts.map((item) => (
+                        <SwipeableSavedRow
+                          key={item.id}
+                          item={item}
+                          onPress={() => setSelectedDoubt(item)}
+                          onToggleDone={() => handleToggleDoubtDone(item)}
+                        />
+                      ))
+                    : null}
+                </View>
+              ) : null}
+            </ScrollView>
+          )}
+        </>
       ) : loading ? (
         <View style={styles.centerState}>
           <ActivityIndicator color={colors.textSecondary} size="small" />
@@ -501,6 +685,13 @@ export default function HomeScreen() {
           <Text style={styles.talkBackCaption}>Ask</Text>
         </View>
       </View>
+      <DoubtSheet
+        visible={Boolean(selectedDoubt)}
+        doubt={selectedDoubt}
+        onClose={() => setSelectedDoubt(null)}
+        onTalkItThrough={handleTalkDoubtThrough}
+        onToggleAnswered={handleToggleDoubtDone}
+      />
     </SafeAreaView>
   );
 }
@@ -557,6 +748,40 @@ const styles = StyleSheet.create({
   },
   segmentTextActive: {
     color: colors.accentText,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginBottom: spacing.xs,
+  },
+  filterChip: {
+    minHeight: layout.minTouchTarget - 6,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    justifyContent: 'center',
+  },
+  filterChipActive: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+  },
+  filterChipText: {
+    ...typography.captionMedium,
+    color: colors.textSecondary,
+  },
+  filterChipTextActive: {
+    color: colors.accentText,
+  },
+  openQuestionsBanner: {
+    minHeight: layout.minTouchTarget - 8,
+    justifyContent: 'center',
+    paddingTop: spacing.xs,
+  },
+  openQuestionsBannerText: {
+    ...typography.caption,
+    color: colors.textSecondary,
   },
   centerState: {
     flex: 1,

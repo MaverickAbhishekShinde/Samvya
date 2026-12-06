@@ -17,8 +17,11 @@ import { router, useFocusEffect, useLocalSearchParams, type Href } from 'expo-ro
 import { ArrowLeft, MoreHorizontal, Plus } from 'lucide-react-native';
 
 import { ChatInputBar } from '@/components/ChatInputBar';
+import { DoubtSheet, type DoubtSheetItem } from '@/components/DoubtSheet';
 import { useAuth } from '@/contexts/AuthContext';
 import { createScopedConversation } from '@/lib/chat';
+import { updateItemStatus } from '@/lib/notes';
+import { cancelItemReminder } from '@/lib/reminders';
 import {
   deleteTopic,
   fetchTopicHub,
@@ -46,6 +49,7 @@ export default function TopicHubScreen() {
   const [showAllNotes, setShowAllNotes] = useState(false);
   const [draftMessage, setDraftMessage] = useState('');
   const [startingChat, setStartingChat] = useState(false);
+  const [selectedDoubt, setSelectedDoubt] = useState<DoubtSheetItem | null>(null);
 
   const loadHub = useCallback(
     async (isRefresh = false) => {
@@ -328,7 +332,16 @@ export default function TopicHubScreen() {
                 {visibleDoubts.map((item) => (
                   <Pressable
                     key={item.id}
-                    onPress={() => router.push(`/doubt/${item.id}` as Href)}
+                    onPress={() =>
+                      setSelectedDoubt({
+                        id: item.id,
+                        text: item.text,
+                        status: item.status,
+                        note_recorded_at: item.note_recorded_at,
+                        topic_id: item.topic_id,
+                        topic_name: topic.name,
+                      })
+                    }
                     style={({ pressed }) => [styles.itemRow, pressed && styles.pressed]}
                     accessibilityRole="button"
                     accessibilityLabel={item.text}
@@ -452,6 +465,33 @@ export default function TopicHubScreen() {
           disabled={startingChat}
         />
       </KeyboardAvoidingView>
+
+      <DoubtSheet
+        visible={Boolean(selectedDoubt)}
+        doubt={selectedDoubt}
+        onClose={() => setSelectedDoubt(null)}
+        onTalkItThrough={async (doubt) => {
+          if (!user) return;
+          const conv = await createScopedConversation({
+            userId: user.id,
+            scopeType: 'doubt',
+            scopeId: doubt.id,
+          });
+          setSelectedDoubt(null);
+          router.push({
+            pathname: '/chat/[id]' as never,
+            params: { id: conv.id, initialMessage: doubt.text },
+          });
+        }}
+        onToggleAnswered={async (doubt) => {
+          const nextStatus = doubt.status === 'done' ? 'open' : 'done';
+          if (nextStatus === 'done') {
+            await cancelItemReminder(doubt.id);
+          }
+          await updateItemStatus(doubt.id, nextStatus);
+          loadHub(false);
+        }}
+      />
     </SafeAreaView>
   );
 }
