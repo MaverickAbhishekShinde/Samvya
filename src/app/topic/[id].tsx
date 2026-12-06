@@ -380,12 +380,14 @@ export default function TopicHubScreen() {
                 {visibleNotes.map((item) => (
                   <Pressable
                     key={item.id}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/note/[id]',
-                        params: { id: item.note_id, highlightItemId: item.id },
-                      })
-                    }
+                    onPress={() => {
+                      if (item.note_id) {
+                        router.push({
+                          pathname: '/note/[id]',
+                          params: { id: item.note_id, highlightItemId: item.id },
+                        });
+                      }
+                    }}
                     style={({ pressed }) => [styles.itemRow, pressed && styles.pressed]}
                     accessibilityRole="button"
                     accessibilityLabel={item.text}

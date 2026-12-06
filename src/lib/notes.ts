@@ -182,6 +182,42 @@ export async function updateNoteTitle(noteId: string, title: string): Promise<vo
   if (error) throw error;
 }
 
+export async function updateNoteCleanText(params: {
+  noteId: string;
+  userId: string;
+  cleanText: string;
+  items: ItemRow[];
+}): Promise<string[]> {
+  const trimmed = params.cleanText.trim();
+  const { error } = await supabase
+    .from('notes')
+    .update({ clean_text: trimmed, clean_text_edited: true })
+    .eq('id', params.noteId);
+  if (error) throw error;
+
+  const clearedQuoteIds: string[] = [];
+  for (const item of params.items) {
+    if (item.source_quote && !trimmed.includes(item.source_quote)) {
+      clearedQuoteIds.push(item.id);
+    }
+  }
+
+  if (clearedQuoteIds.length > 0) {
+    await supabase
+      .from('items')
+      .update({ source_quote: null })
+      .in('id', clearedQuoteIds);
+  }
+
+  await supabase.from('events').insert({
+    user_id: params.userId,
+    name: 'clean_text_edited',
+    props: { note_id: params.noteId },
+  });
+
+  return clearedQuoteIds;
+}
+
 export async function updateItemText(
   itemId: string,
   userId: string,
@@ -204,7 +240,8 @@ export async function updateItemType(
   itemId: string,
   userId: string,
   fromType: ItemType,
-  toType: ItemType
+  toType: ItemType,
+  itemText: string
 ): Promise<void> {
   if (fromType === toType) return;
   const { error } = await supabase
@@ -216,7 +253,12 @@ export async function updateItemType(
   await supabase.from('events').insert({
     user_id: userId,
     name: 'type_changed',
-    props: { item_id: itemId, from_type: fromType, to_type: toType },
+    props: {
+      item_id: itemId,
+      from_type: fromType,
+      to_type: toType,
+      item_text: itemText,
+    },
   });
 }
 

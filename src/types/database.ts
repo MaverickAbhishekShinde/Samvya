@@ -22,6 +22,7 @@ export interface NoteRow {
   title: string;
   raw_transcript: string;
   clean_text: string;
+  clean_text_edited?: boolean;
 }
 
 export interface TopicRow {
@@ -36,7 +37,7 @@ export interface TopicRow {
 
 export interface ItemRow {
   id: string;
-  note_id: string;
+  note_id: string | null;
   user_id: string;
   type: ItemType;
   text: string;
@@ -46,6 +47,10 @@ export interface ItemRow {
   edited_by_user: boolean;
   topic_id: string | null;
   study_suggestions: StudySuggestion[] | null;
+  answered_at?: string | null;
+  resolved_via?: 'ask' | 'manual' | null;
+  last_asked_at?: string | null;
+  source_conversation_id?: string | null;
   created_at: string;
 }
 
