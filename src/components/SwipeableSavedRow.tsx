@@ -22,6 +22,25 @@ interface SwipeableDoubtRowProps {
 
 const ACTION_WIDTH = 96;
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatAnsweredDate(isoDate: string): string {
+  const date = new Date(isoDate);
+  return `Answered ${date.getDate()} ${MONTHS[date.getMonth()]}`;
+}
+
+function formatAskedAgo(isoDate: string): string {
+  const diffMs = Date.now() - new Date(isoDate).getTime();
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin < 2) return 'Asked just now';
+  if (diffMin < 60) return `Asked ${diffMin}m ago`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `Asked ${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return 'Asked 1 day ago';
+  return `Asked ${diffDays} days ago`;
+}
+
 export function SwipeableSavedRow({
   item,
   onPress,
@@ -112,7 +131,15 @@ export function SwipeableSavedRow({
                 </View>
               ) : null}
             </View>
-            {item.reminder_at && item.status !== 'done' ? (
+            {item.status === 'done' && item.answered_at ? (
+              <Text style={styles.metaText}>
+                {formatAnsweredDate(item.answered_at)}
+              </Text>
+            ) : item.status === 'open' && item.last_asked_at ? (
+              <Text style={styles.metaText}>
+                {formatAskedAgo(item.last_asked_at)}
+              </Text>
+            ) : item.reminder_at && item.status !== 'done' ? (
               <View style={styles.reminderPill}>
                 <Bell size={12} color={colors.textSecondary} strokeWidth={1.75} />
                 <Text style={styles.metaText}>{formatReminderLabel(item.reminder_at)}</Text>

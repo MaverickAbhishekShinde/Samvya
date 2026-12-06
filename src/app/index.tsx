@@ -29,11 +29,15 @@ import {
   fetchDoubtItems,
   fetchTopicsWithCounts,
   fetchUserNotes,
-  updateItemStatus,
+  markDoubtAskedNow,
+  pickNextDoubtToAsk,
+  reopenDoubt,
+  resolveDoubt,
   type DoubtListItem,
   type NoteListItem,
   type TopicListItem,
 } from '@/lib/notes';
+import { supabase } from '@/lib/supabase';
 import { cancelItemReminder } from '@/lib/reminders';
 import {
   deleteLocalRecordingFile,
@@ -284,16 +288,29 @@ export default function HomeScreen() {
   );
 
   const handleToggleDoubtDone = async (item: { id: string; status: string }) => {
+    if (!user) return;
     const nextStatus = item.status === 'done' ? 'open' : 'done';
     const prev = doubts;
+    const nowIso = new Date().toISOString();
     setDoubts((curr) =>
-      curr.map((x) => (x.id === item.id ? { ...x, status: nextStatus } : x))
+      curr.map((x) =>
+        x.id === item.id
+          ? {
+              ...x,
+              status: nextStatus,
+              answered_at: nextStatus === 'done' ? nowIso : null,
+              resolved_via: nextStatus === 'done' ? 'manual' : null,
+            }
+          : x
+      )
     );
     try {
       if (nextStatus === 'done') {
         await cancelItemReminder(item.id);
+        await resolveDoubt({ itemId: item.id, userId: user.id, via: 'manual' });
+      } else {
+        await reopenDoubt(item.id);
       }
-      await updateItemStatus(item.id, nextStatus);
     } catch {
       setDoubts(prev);
     }
@@ -301,16 +318,39 @@ export default function HomeScreen() {
 
   const handleTalkDoubtThrough = async (doubt: DoubtSheetItem) => {
     if (!user) return;
-    const conv = await createScopedConversation({
-      userId: user.id,
-      scopeType: 'doubt',
-      scopeId: doubt.id,
-    });
+    const [conv] = await Promise.all([
+      createScopedConversation({
+        userId: user.id,
+        scopeType: 'doubt',
+        scopeId: doubt.id,
+      }),
+      markDoubtAskedNow(doubt.id).catch(() => {}),
+    ]);
     setSelectedDoubt(null);
     router.push({
       pathname: '/ask' as never,
-      params: { conversationId: conv.id, initialMessage: doubt.text },
+      params: {
+        conversationId: conv.id,
+        initialMessage: doubt.text,
+        doubtId: doubt.id,
+      },
     });
+  };
+
+  const handleAskNowFromCaption = async () => {
+    if (!user) return;
+    const target = pickNextDoubtToAsk(openDoubts);
+    if (!target) return;
+    try {
+      await supabase.from('events').insert({
+        user_id: user.id,
+        name: 'doubt_asked_from_caption',
+        props: { item_id: target.id },
+      });
+      await handleTalkDoubtThrough(target);
+    } catch {
+      Alert.alert('Could not open Ask. Try again.');
+    }
   };
 
   const handleRetryPending = (item: PendingRecording) => {
@@ -446,17 +486,28 @@ export default function HomeScreen() {
                   openDoubts.length > 0 || pending.length > 0 ? (
                     <View>
                       {openDoubts.length > 0 ? (
-                        <Pressable
-                          onPress={() => setHomeFilter('open_questions')}
-                          style={styles.openQuestionsBanner}
-                          accessibilityRole="button"
-                          accessibilityLabel={`${openDoubts.length} open ${openDoubts.length === 1 ? 'question' : 'questions'}`}
-                        >
-                          <Text style={styles.openQuestionsBannerText}>
-                            {openDoubts.length} open{' '}
-                            {openDoubts.length === 1 ? 'question' : 'questions'}
-                          </Text>
-                        </Pressable>
+                        <View style={styles.openQuestionsBannerRow}>
+                          <Pressable
+                            onPress={() => setHomeFilter('open_questions')}
+                            style={styles.openQuestionsBanner}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${openDoubts.length} open ${openDoubts.length === 1 ? 'question' : 'questions'}`}
+                          >
+                            <Text style={styles.openQuestionsBannerText}>
+                              {openDoubts.length} open{' '}
+                              {openDoubts.length === 1 ? 'question' : 'questions'}
+                            </Text>
+                          </Pressable>
+
+                          <Pressable
+                            onPress={handleAskNowFromCaption}
+                            style={styles.askNowButton}
+                            accessibilityRole="button"
+                            accessibilityLabel="Ask now"
+                          >
+                            <Text style={styles.askNowText}>Ask now</Text>
+                          </Pressable>
+                        </View>
                       ) : null}
 
                       {pending.length > 0 ? (
@@ -841,14 +892,28 @@ const styles = StyleSheet.create({
   filterChipTextActive: {
     color: colors.accentText,
   },
+  openQuestionsBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: spacing.xs,
+  },
   openQuestionsBanner: {
     minHeight: layout.minTouchTarget - 8,
     justifyContent: 'center',
-    paddingTop: spacing.xs,
   },
   openQuestionsBannerText: {
     ...typography.caption,
     color: colors.textSecondary,
+  },
+  askNowButton: {
+    minHeight: layout.minTouchTarget - 8,
+    justifyContent: 'center',
+    paddingLeft: spacing.md,
+  },
+  askNowText: {
+    ...typography.captionMedium,
+    color: colors.textPrimary,
   },
   centerState: {
     flex: 1,

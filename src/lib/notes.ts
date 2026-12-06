@@ -111,7 +111,7 @@ export async function fetchDoubtItems(userId: string): Promise<DoubtListItem[]> 
   const { data, error } = await supabase
     .from('items')
     .select(
-      'id, note_id, user_id, type, text, source_quote, status, reminder_at, edited_by_user, topic_id, study_suggestions, created_at, notes!inner(title, recorded_at), topics(name)'
+      'id, note_id, user_id, type, text, source_quote, status, reminder_at, edited_by_user, topic_id, study_suggestions, answered_at, resolved_via, last_asked_at, source_conversation_id, created_at, notes(title, recorded_at), topics(name)'
     )
     .eq('user_id', userId)
     .eq('type', 'doubt')
@@ -122,7 +122,7 @@ export async function fetchDoubtItems(userId: string): Promise<DoubtListItem[]> 
 
   return ((data ?? []) as unknown as Array<
     ItemRow & {
-      notes: { title: string; recorded_at: string } | { title: string; recorded_at: string }[];
+      notes: { title: string; recorded_at: string } | { title: string; recorded_at: string }[] | null;
       topics: { name: string } | { name: string }[] | null;
     }
   >).map((row) => {
@@ -140,6 +140,10 @@ export async function fetchDoubtItems(userId: string): Promise<DoubtListItem[]> 
       edited_by_user: row.edited_by_user,
       topic_id: row.topic_id,
       study_suggestions: row.study_suggestions ?? null,
+      answered_at: row.answered_at ?? null,
+      resolved_via: row.resolved_via ?? null,
+      last_asked_at: row.last_asked_at ?? null,
+      source_conversation_id: row.source_conversation_id ?? null,
       created_at: row.created_at,
       note_title: noteMeta?.title ?? '',
       note_recorded_at: noteMeta?.recorded_at ?? row.created_at,
@@ -268,6 +272,65 @@ export async function updateItemStatus(itemId: string, status: ItemStatus): Prom
     .update({ status })
     .eq('id', itemId);
   if (error) throw error;
+}
+
+export async function resolveDoubt(params: {
+  itemId: string;
+  userId: string;
+  via: 'ask' | 'manual';
+}): Promise<string> {
+  const answeredAt = new Date().toISOString();
+  const { error } = await supabase
+    .from('items')
+    .update({
+      status: 'done',
+      answered_at: answeredAt,
+      resolved_via: params.via,
+    })
+    .eq('id', params.itemId);
+  if (error) throw error;
+
+  await supabase.from('events').insert({
+    user_id: params.userId,
+    name: 'doubt_resolved',
+    props: { via: params.via, item_id: params.itemId },
+  });
+
+  return answeredAt;
+}
+
+export async function reopenDoubt(itemId: string): Promise<void> {
+  const { error } = await supabase
+    .from('items')
+    .update({
+      status: 'open',
+      answered_at: null,
+      resolved_via: null,
+    })
+    .eq('id', itemId);
+  if (error) throw error;
+}
+
+export async function markDoubtAskedNow(itemId: string): Promise<string> {
+  const nowIso = new Date().toISOString();
+  const { error } = await supabase
+    .from('items')
+    .update({ last_asked_at: nowIso })
+    .eq('id', itemId);
+  if (error) throw error;
+  return nowIso;
+}
+
+export function pickNextDoubtToAsk(openDoubts: DoubtListItem[]): DoubtListItem | null {
+  if (openDoubts.length === 0) return null;
+  const sortedOldestFirst = [...openDoubts].sort(
+    (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+  );
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  const eligible = sortedOldestFirst.find(
+    (d) => !d.last_asked_at || new Date(d.last_asked_at).getTime() < cutoff
+  );
+  return eligible ?? sortedOldestFirst[0];
 }
 
 export async function updateItemReminder(

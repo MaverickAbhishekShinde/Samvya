@@ -24,6 +24,8 @@ import {
   sendChatReply,
   type UsedContextNote,
 } from '@/lib/chat';
+import { reopenDoubt, resolveDoubt } from '@/lib/notes';
+import { cancelItemReminder } from '@/lib/reminders';
 import { supabase } from '@/lib/supabase';
 import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
 import type { MessageRow } from '@/types/database';
@@ -37,17 +39,26 @@ const ASK_SUGGESTIONS = [
 ];
 
 export default function AskScreen() {
-  const { conversationId: paramConvId, initialMessage } = useLocalSearchParams<{
+  const {
+    conversationId: paramConvId,
+    initialMessage,
+    doubtId: paramDoubtId,
+  } = useLocalSearchParams<{
     conversationId?: string;
     initialMessage?: string;
+    doubtId?: string;
   }>();
   const { user } = useAuth();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const initialSentRef = useRef(false);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [conversationId, setConversationId] = useState<string | null>(
     paramConvId ?? null
   );
+  const [doubtId, setDoubtId] = useState<string | null>(paramDoubtId ?? null);
+  const [showClearPrompt, setShowClearPrompt] = useState(false);
+  const [showUndoAnswered, setShowUndoAnswered] = useState(false);
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [usedNotes, setUsedNotes] = useState<UsedContextNote[]>([]);
   const [notesExpanded, setNotesExpanded] = useState(false);
@@ -63,6 +74,13 @@ export default function AskScreen() {
     const detail = await fetchConversationDetail(convId);
     if (!detail) return;
     setMessages(detail.messages);
+
+    if (detail.conversation.scope_type === 'doubt' && detail.conversation.scope_id) {
+      setDoubtId(detail.conversation.scope_id);
+      if (detail.messages.some((m) => m.role === 'assistant')) {
+        setShowClearPrompt(true);
+      }
+    }
 
     const uniqueNotes = new Map<string, UsedContextNote>();
     for (const m of detail.messages) {
@@ -108,6 +126,7 @@ export default function AskScreen() {
 
     return () => {
       active = false;
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     };
   }, [user, paramConvId, hydrateFromConversation]);
 
@@ -179,6 +198,9 @@ export default function AskScreen() {
         if (res.focusTopic) {
           setFocusTopicName(res.focusTopic.name);
         }
+        if (doubtId) {
+          setShowClearPrompt(true);
+        }
         setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
       } catch (err) {
         setErrorText(
@@ -199,14 +221,44 @@ export default function AskScreen() {
     }
   }, [loading, conversationId, initialMessage, handleSend]);
 
+  const handleYesClear = async () => {
+    if (!doubtId || !user) return;
+    setShowClearPrompt(false);
+    setShowUndoAnswered(true);
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = setTimeout(() => {
+      setShowUndoAnswered(false);
+    }, 5000);
+
+    try {
+      await cancelItemReminder(doubtId);
+      await resolveDoubt({ itemId: doubtId, userId: user.id, via: 'ask' });
+    } catch {
+      setShowUndoAnswered(false);
+      setShowClearPrompt(true);
+    }
+  };
+
+  const handleUndoAnswered = async () => {
+    if (!doubtId) return;
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setShowUndoAnswered(false);
+    setShowClearPrompt(true);
+    await reopenDoubt(doubtId).catch(() => {});
+  };
+
   const handleNewChat = async () => {
     if (!user || thinking) return;
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     setErrorText(null);
     setLastFailedMsg(null);
     setMessages([]);
     setUsedNotes([]);
     setNotesExpanded(false);
     setFocusTopicName(null);
+    setDoubtId(null);
+    setShowClearPrompt(false);
+    setShowUndoAnswered(false);
     try {
       const conv = await createScopedConversation({
         userId: user.id,
@@ -366,6 +418,42 @@ export default function AskScreen() {
         </ScrollView>
 
         <View style={styles.bottomWrapper}>
+          {showUndoAnswered ? (
+            <View style={styles.clearPromptRow}>
+              <Text style={styles.clearPromptText}>Marked as answered.</Text>
+              <Pressable
+                onPress={handleUndoAnswered}
+                style={styles.clearActionTextButton}
+                accessibilityRole="button"
+                accessibilityLabel="Undo marked as answered"
+              >
+                <Text style={styles.undoLinkText}>Undo</Text>
+              </Pressable>
+            </View>
+          ) : doubtId && showClearPrompt && !thinking ? (
+            <View style={styles.clearPromptRow}>
+              <Text style={styles.clearPromptText}>Is this clear now?</Text>
+              <View style={styles.clearActions}>
+                <Pressable
+                  onPress={handleYesClear}
+                  style={styles.clearPrimaryChip}
+                  accessibilityRole="button"
+                  accessibilityLabel="Yes, clear"
+                >
+                  <Text style={styles.clearPrimaryText}>Yes, clear</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setShowClearPrompt(false)}
+                  style={styles.clearSecondaryChip}
+                  accessibilityRole="button"
+                  accessibilityLabel="Not yet"
+                >
+                  <Text style={styles.clearSecondaryText}>Not yet</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
           {messages.length === 0 ? (
             <ScrollView
               horizontal
@@ -500,6 +588,59 @@ const styles = StyleSheet.create({
   },
   bottomWrapper: {
     backgroundColor: colors.background,
+  },
+  clearPromptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.screenPadding,
+    paddingVertical: spacing.xs + 2,
+    borderTopWidth: layout.borderWidth,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surface,
+    gap: spacing.sm,
+  },
+  clearPromptText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+  },
+  clearActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  clearPrimaryChip: {
+    minHeight: 34,
+    paddingHorizontal: spacing.sm + 4,
+    borderRadius: radii.pill,
+    backgroundColor: colors.accent,
+    justifyContent: 'center',
+  },
+  clearPrimaryText: {
+    ...typography.captionMedium,
+    color: colors.accentText,
+  },
+  clearSecondaryChip: {
+    minHeight: 34,
+    paddingHorizontal: spacing.sm + 2,
+    borderRadius: radii.pill,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    justifyContent: 'center',
+  },
+  clearSecondaryText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+  },
+  clearActionTextButton: {
+    minHeight: 34,
+    paddingHorizontal: spacing.sm,
+    justifyContent: 'center',
+  },
+  undoLinkText: {
+    ...typography.captionMedium,
+    color: colors.textPrimary,
   },
   suggestionsRow: {
     paddingHorizontal: spacing.screenPadding,

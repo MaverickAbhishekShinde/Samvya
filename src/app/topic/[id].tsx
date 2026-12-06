@@ -20,7 +20,7 @@ import { ChatInputBar } from '@/components/ChatInputBar';
 import { DoubtSheet, type DoubtSheetItem } from '@/components/DoubtSheet';
 import { useAuth } from '@/contexts/AuthContext';
 import { createScopedConversation } from '@/lib/chat';
-import { updateItemStatus } from '@/lib/notes';
+import { markDoubtAskedNow, reopenDoubt, resolveDoubt } from '@/lib/notes';
 import { cancelItemReminder } from '@/lib/reminders';
 import {
   deleteTopic,
@@ -474,23 +474,33 @@ export default function TopicHubScreen() {
         onClose={() => setSelectedDoubt(null)}
         onTalkItThrough={async (doubt) => {
           if (!user) return;
-          const conv = await createScopedConversation({
-            userId: user.id,
-            scopeType: 'doubt',
-            scopeId: doubt.id,
-          });
+          const [conv] = await Promise.all([
+            createScopedConversation({
+              userId: user.id,
+              scopeType: 'doubt',
+              scopeId: doubt.id,
+            }),
+            markDoubtAskedNow(doubt.id).catch(() => {}),
+          ]);
           setSelectedDoubt(null);
           router.push({
             pathname: '/ask' as never,
-            params: { conversationId: conv.id, initialMessage: doubt.text },
+            params: {
+              conversationId: conv.id,
+              initialMessage: doubt.text,
+              doubtId: doubt.id,
+            },
           });
         }}
         onToggleAnswered={async (doubt) => {
+          if (!user) return;
           const nextStatus = doubt.status === 'done' ? 'open' : 'done';
           if (nextStatus === 'done') {
             await cancelItemReminder(doubt.id);
+            await resolveDoubt({ itemId: doubt.id, userId: user.id, via: 'manual' });
+          } else {
+            await reopenDoubt(doubt.id);
           }
-          await updateItemStatus(doubt.id, nextStatus);
           loadHub(false);
         }}
       />
