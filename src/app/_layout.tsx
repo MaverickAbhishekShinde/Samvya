@@ -100,19 +100,9 @@ function RootNavigator({ fontsReady }: { fontsReady: boolean }) {
       <Stack.Screen name="note/[id]" />
       <Stack.Screen name="topic/[id]" />
       <Stack.Screen name="ask" />
-      <Stack.Screen name="doubt/[id]" />
       <Stack.Screen name="chat/[id]" />
       <Stack.Screen name="conversations/[topicId]" />
-      <Stack.Screen name="talk-back-history" />
       <Stack.Screen name="wrap-up/[conversationId]" />
-      <Stack.Screen
-        name="talk-back"
-        options={{
-          presentation: 'fullScreenModal',
-          animation: 'fade',
-          gestureEnabled: false,
-        }}
-      />
       <Stack.Screen name="settings" />
     </Stack>
   );

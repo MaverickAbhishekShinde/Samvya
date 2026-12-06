@@ -48,13 +48,17 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
 
 ---
 
-### 3. Run the SQL Migration
+### 3. Run the SQL Migrations
 
 1. In your Supabase dashboard, click **SQL Editor** in the left sidebar.
 2. Click **New query**.
-3. Open `supabase/migrations/001_initial.sql` from this project, copy its entire contents, and paste it into the SQL Editor.
-4. Click **Run** (or press `Cmd + Enter` / `Ctrl + Enter`).
-5. Confirm it finishes with **Success**.
+3. Run the migration files in `supabase/migrations/` **in order**:
+   - `supabase/migrations/001_initial.sql`
+   - `supabase/migrations/002_v2_topics_chat.sql`
+   - `supabase/migrations/003_backfill_todo_topics.sql`
+   - `supabase/migrations/004_conversation_summary.sql`
+4. Copy each file's contents, paste it into the SQL Editor, and click **Run**.
+5. Confirm each finishes with **Success**.
 
 *(Optional for faster sign-up testing: in Supabase **Authentication** → **Providers** → **Email**, you can toggle **Confirm email** off so new accounts log in immediately without waiting for a confirmation email.)*
 
@@ -93,6 +97,10 @@ npx supabase secrets set EMBED_DIM=768
 ```bash
 npx supabase functions deploy process-note
 npx supabase functions deploy find-connections
+npx supabase functions deploy summarize-topic
+npx supabase functions deploy chat-reply
+npx supabase functions deploy transcribe
+npx supabase functions deploy wrap-up-conversation
 ```
 
 ---

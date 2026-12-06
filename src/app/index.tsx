@@ -402,7 +402,7 @@ export default function HomeScreen() {
             ) : showEmptyNotes ? (
               <View style={styles.centerState}>
                 <Text style={styles.emptyTitle} maxFontSizeMultiplier={1.4}>
-                  Say what's on your mind.
+                  What are you learning right now?
                 </Text>
                 <View style={styles.promptsList}>
                   <Text style={styles.promptLine} maxFontSizeMultiplier={1.3}>
@@ -723,7 +723,7 @@ export default function HomeScreen() {
           <Pressable
             onPress={() => router.push('/ask' as Href)}
             style={({ pressed }) => [
-              styles.talkBackButton,
+              styles.askButton,
               pressed && styles.noteCardPressed,
             ]}
             accessibilityRole="button"
@@ -731,7 +731,7 @@ export default function HomeScreen() {
           >
             <MessageSquare size={20} color={colors.textPrimary} strokeWidth={1.5} />
           </Pressable>
-          <Text style={styles.talkBackCaption}>Ask</Text>
+          <Text style={styles.askCaption}>Ask</Text>
         </View>
       </View>
       <DoubtSheet
@@ -993,7 +993,7 @@ const styles = StyleSheet.create({
   micButtonPressed: {
     opacity: 0.85,
   },
-  talkBackButton: {
+  askButton: {
     width: 48,
     height: 48,
     borderRadius: radii.pill,
@@ -1003,7 +1003,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  talkBackCaption: {
+  askCaption: {
     ...typography.caption,
     fontSize: 12,
     color: colors.textSecondary,

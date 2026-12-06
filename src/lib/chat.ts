@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File } from 'expo-file-system';
 
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
@@ -8,8 +7,6 @@ import type {
   ItemType,
   MessageRow,
 } from '@/types/database';
-
-const TALKBACK_IDS_KEY = 'samvya_talkback_conversation_ids_v1';
 
 export interface WrapUpItemDraft {
   type: ItemType;
@@ -227,78 +224,6 @@ export async function sendChatReply(params: {
     usedNotes: (data.used_notes as UsedContextNote[]) ?? [],
     focusTopic: (data.focus_topic as { id: string; name: string } | null) ?? null,
   };
-}
-
-export async function registerTalkBackConversationId(id: string): Promise<void> {
-  try {
-    const raw = await AsyncStorage.getItem(TALKBACK_IDS_KEY);
-    const list = raw ? (JSON.parse(raw) as string[]) : [];
-    if (!list.includes(id)) {
-      await AsyncStorage.setItem(
-        TALKBACK_IDS_KEY,
-        JSON.stringify([id, ...list].slice(0, 100))
-      );
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export async function fetchTalkBackConversations(
-  userId: string
-): Promise<ConversationWithPreview[]> {
-  let trackedIds: string[] = [];
-  try {
-    const raw = await AsyncStorage.getItem(TALKBACK_IDS_KEY);
-    if (raw) trackedIds = JSON.parse(raw) as string[];
-  } catch {
-    trackedIds = [];
-  }
-
-  let query = supabase
-    .from('conversations')
-    .select('id, user_id, scope_type, scope_id, title, summary, created_at, updated_at')
-    .eq('user_id', userId)
-    .order('updated_at', { ascending: false })
-    .limit(50);
-
-  if (trackedIds.length > 0) {
-    query = query.or(`scope_type.eq.home,id.in.(${trackedIds.join(',')})`);
-  } else {
-    query = query.eq('scope_type', 'home');
-  }
-
-  const { data: convs, error } = await query;
-  if (error) throw error;
-  const list = (convs ?? []) as ConversationRow[];
-  if (list.length === 0) return [];
-
-  const { data: latestMsgs } = await supabase
-    .from('messages')
-    .select('conversation_id, content, created_at')
-    .in(
-      'conversation_id',
-      list.map((c) => c.id)
-    )
-    .order('created_at', { ascending: false });
-
-  const previewMap = new Map<string, string>();
-  for (const m of (latestMsgs ?? []) as Array<{
-    conversation_id: string;
-    content: string;
-  }>) {
-    if (!previewMap.has(m.conversation_id)) {
-      previewMap.set(m.conversation_id, m.content);
-    }
-  }
-
-  // Only show conversations that have at least 1 message
-  return list
-    .filter((c) => previewMap.has(c.id))
-    .map((c) => ({
-      ...c,
-      preview: previewMap.get(c.id) ?? null,
-    }));
 }
 
 export async function previewConversationWrapUp(conversationId: string): Promise<{
