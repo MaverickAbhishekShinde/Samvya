@@ -51,6 +51,7 @@ export async function requestNotificationPermission(): Promise<boolean> {
 export async function scheduleItemReminder(params: {
   itemId: string;
   noteId: string;
+  conversationId?: string | null;
   itemText: string;
   fireAt: Date;
 }): Promise<boolean> {
@@ -68,7 +69,8 @@ export async function scheduleItemReminder(params: {
       title: 'Samvya',
       body: `You wanted to learn: ${params.itemText}.`,
       data: {
-        noteId: params.noteId,
+        noteId: params.noteId || null,
+        conversationId: params.conversationId ?? null,
         itemId: params.itemId,
       },
     },

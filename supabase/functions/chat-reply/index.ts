@@ -8,7 +8,7 @@ const corsHeaders = {
 };
 
 const BASE_SYSTEM_INSTRUCTION =
-  "You are a calm, clear learning tutor for Samvya. Reply in the language the learner used (English, or Hinglish in Roman script); never switch to Devanagari. Use simple words, one small concrete example, and short paragraphs. No headings, no bullet spam, no emojis, no exclamation marks. Clearly separate the learner's own words from general knowledge: when using their earlier statements, say so (for example, 'In your note from 12 Nov, you wrote…') and include those item IDs in used_item_ids. Never attribute to the learner something they did not say. Gently correct factual mistakes as a question or soft framing, never as a judgment, and never use the words 'wrong', 'mistake', or 'contradict'. If unsure or outside what you can answer reliably, say so plainly. End with at most one gentle follow-up question, and only when it helps. Do not invent links, book titles, or sources. If the learner is in home scope and clearly commits to talking about a specific topic (for example 'let us start with biryani' or 'talk about thermodynamics'), return focus_topic_id (if an existing topic clearly fits) or focus_topic_name (a short 1 to 3 word subject name, never an action); never return a focus topic on a passing mention. Return only JSON matching the schema.";
+  "You are a calm, clear learning tutor for Samvya. Reply in the language the learner used (English, or Hinglish in Roman script); never switch to Devanagari. Use simple words, one small concrete example, and short paragraphs. No headings, no bullet spam, no emojis, no exclamation marks. Clearly separate the learner's own words from general knowledge: when using their earlier statements, say so (for example, 'In your note from 12 Nov, you wrote…') and include those item IDs in used_item_ids. Never attribute to the learner something they did not say. Gently correct factual mistakes as a question or soft framing, never as a judgment, and never use the words 'wrong', 'mistake', or 'contradict'. If unsure or outside what you can answer reliably, say so plainly. End with at most one gentle follow-up question, and only when it helps. Do not invent links, book titles, or sources. If the learner is in home scope and clearly commits to talking about a specific topic (for example 'let us start with biryani' or 'talk about thermodynamics'), return focus_topic_id (if an existing topic clearly fits) or focus_topic_name (a short 1 to 3 word subject name, never an action); never return a focus topic on a passing mention. Also return suggested_learn_text: a short concept name (max 8 words) derived ONLY from what the learner asked (in their wording, e.g. 'Entropy' or 'Why heat spreads out'), never from your own explanation; if unclear, return null. Return only JSON matching the schema.";
 
 const VOICE_MODE_ADDENDUM =
   ' VOICE MODE RULES: reply in at most 3 short sentences; when listing items, name at most 3 then ask if the learner wants more; do not read dates or counts unless asked; no headings or lists.';
@@ -27,6 +27,7 @@ const RESPONSE_SCHEMA = {
     title: { type: 'STRING', nullable: true },
     focus_topic_id: { type: 'STRING', nullable: true },
     focus_topic_name: { type: 'STRING', nullable: true },
+    suggested_learn_text: { type: 'STRING', nullable: true },
   },
   required: ['reply', 'used_item_ids'],
 };
@@ -274,6 +275,7 @@ Deno.serve(async (req) => {
       title?: string | null;
       focus_topic_id?: string | null;
       focus_topic_name?: string | null;
+      suggested_learn_text?: string | null;
     };
 
     const itemById = new Map(context.items.map((it) => [it.id, it]));
@@ -379,11 +381,16 @@ Deno.serve(async (req) => {
       `chat-reply timings: mode=${mode} context=${contextMs}ms gemini=${geminiMs}ms total=${Date.now() - tStart}ms items=${context.items.length}`
     );
 
+    const suggestedLearnText = parsed.suggested_learn_text?.trim()
+      ? parsed.suggested_learn_text.trim().split(/\s+/).slice(0, 8).join(' ')
+      : null;
+
     return jsonResponse({
       message: savedMsg,
       title: convPatch.title ?? conversation.title,
       used_notes: context.usedNotes,
       focus_topic: focusTopic,
+      suggested_learn_text: suggestedLearnText,
     });
   } catch (err) {
     console.error('chat-reply error:', err);

@@ -15,12 +15,15 @@ import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-react-native';
 
 import { ChatInputBar } from '@/components/ChatInputBar';
 import { ChatMessageList } from '@/components/ChatMessageList';
+import { SaveToLearnSheet } from '@/components/SaveToLearnSheet';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   fetchConversationDetail,
+  saveLearnItemFromChat,
   sendChatReply,
   type UsedContextNote,
 } from '@/lib/chat';
+import { deleteItem } from '@/lib/notes';
 import { supabase } from '@/lib/supabase';
 import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
 import type { ConversationRow, MessageRow } from '@/types/database';
@@ -35,12 +38,19 @@ export default function ChatScreen() {
   const { user } = useAuth();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const initialSentRef = useRef(false);
+  const learnUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [conversation, setConversation] = useState<ConversationRow | null>(null);
   const [scopeName, setScopeName] = useState('Samvya');
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [usedNotes, setUsedNotes] = useState<UsedContextNote[]>([]);
   const [notesExpanded, setNotesExpanded] = useState(false);
+  const [suggestedLearnMap, setSuggestedLearnMap] = useState<Record<string, string>>({});
+  const [learnSheetOpen, setLearnSheetOpen] = useState(false);
+  const [learnInitialText, setLearnInitialText] = useState('');
+  const [learnBanner, setLearnBanner] = useState<{ itemId: string; topicName: string } | null>(
+    null
+  );
 
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState('');
@@ -130,6 +140,12 @@ export default function ChatScreen() {
           skipSaveUser: isRetry,
         });
         setMessages((curr) => [...curr, res.message]);
+        if (res.suggestedLearnText) {
+          setSuggestedLearnMap((curr) => ({
+            ...curr,
+            [res.message.id]: res.suggestedLearnText as string,
+          }));
+        }
         if (res.title) {
           setConversation((curr) => (curr ? { ...curr, title: res.title } : curr));
         }
@@ -155,6 +171,35 @@ export default function ChatScreen() {
       handleSend(initialMessage);
     }
   }, [loading, conversation, initialMessage, handleSend]);
+
+  const handleOpenSaveToLearn = (msg: MessageRow) => {
+    setLearnInitialText(suggestedLearnMap[msg.id] ?? '');
+    setLearnSheetOpen(true);
+  };
+
+  const handleSaveLearnItem = async (text: string) => {
+    const saved = await saveLearnItemFromChat({
+      text,
+      sourceConversationId: id ?? null,
+    });
+    setLearnBanner({ itemId: saved.itemId, topicName: saved.topicName });
+    if (learnUndoTimerRef.current) clearTimeout(learnUndoTimerRef.current);
+    learnUndoTimerRef.current = setTimeout(() => {
+      setLearnBanner(null);
+    }, 5000);
+  };
+
+  const handleUndoLearnItem = async () => {
+    if (!learnBanner || !user) return;
+    const { itemId } = learnBanner;
+    if (learnUndoTimerRef.current) clearTimeout(learnUndoTimerRef.current);
+    setLearnBanner(null);
+    try {
+      await deleteItem(itemId, user.id);
+    } catch {
+      // Ignore undo error if already removed
+    }
+  };
 
   if (loading) {
     return (
@@ -257,8 +302,25 @@ export default function ChatScreen() {
             thinking={thinking}
             errorText={errorText}
             onRetry={lastFailedMsg ? () => handleSend(lastFailedMsg, true) : undefined}
+            onSaveToLearn={handleOpenSaveToLearn}
           />
         </ScrollView>
+
+        {learnBanner ? (
+          <View style={styles.learnBannerRow}>
+            <Text style={styles.learnBannerText}>
+              Added to {learnBanner.topicName}.
+            </Text>
+            <Pressable
+              onPress={handleUndoLearnItem}
+              style={styles.learnUndoButton}
+              accessibilityRole="button"
+              accessibilityLabel="Undo added to learn"
+            >
+              <Text style={styles.learnUndoText}>Undo</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <ChatInputBar
           value={draft}
@@ -268,6 +330,13 @@ export default function ChatScreen() {
           disabled={thinking}
         />
       </KeyboardAvoidingView>
+
+      <SaveToLearnSheet
+        visible={learnSheetOpen}
+        initialText={learnInitialText}
+        onClose={() => setLearnSheetOpen(false)}
+        onSave={handleSaveLearnItem}
+      />
     </SafeAreaView>
   );
 }
@@ -349,5 +418,29 @@ const styles = StyleSheet.create({
   messagesScroll: {
     paddingHorizontal: spacing.screenPadding,
     paddingVertical: spacing.lg,
+  },
+  learnBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.screenPadding,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.surface,
+    borderTopWidth: layout.borderWidth,
+    borderTopColor: colors.border,
+  },
+  learnBannerText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    flex: 1,
+  },
+  learnUndoButton: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  learnUndoText: {
+    ...typography.captionMedium,
+    color: colors.textPrimary,
+    textDecorationLine: 'underline',
   },
 });

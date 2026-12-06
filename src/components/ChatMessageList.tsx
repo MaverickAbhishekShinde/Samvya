@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import * as Speech from 'expo-speech';
-import { Square, Volume2 } from 'lucide-react-native';
+import { Plus, Square, Volume2 } from 'lucide-react-native';
 
 import { logListenTapped } from '@/lib/chat';
 import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
@@ -14,6 +14,7 @@ interface ChatMessageListProps {
   thinking: boolean;
   errorText: string | null;
   onRetry?: () => void;
+  onSaveToLearn?: (message: MessageRow) => void;
 }
 
 export function ChatMessageList({
@@ -22,6 +23,7 @@ export function ChatMessageList({
   thinking,
   errorText,
   onRetry,
+  onSaveToLearn,
 }: ChatMessageListProps) {
   const [speakingId, setSpeakingId] = useState<string | null>(null);
 
@@ -70,45 +72,61 @@ export function ChatMessageList({
 
             <View style={styles.assistantFooter}>
               <View style={styles.sourcesWrap}>
-                {(msg.sources ?? []).map((src, idx) => (
-                  <Pressable
-                    key={`${src.item_id}-${idx}`}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/note/[id]',
-                        params: { id: src.note_id, highlightItemId: src.item_id },
-                      })
-                    }
-                    style={({ pressed }) => [
-                      styles.sourceChip,
-                      pressed && styles.pressed,
-                    ]}
-                    hitSlop={4}
-                    accessibilityRole="button"
-                    accessibilityLabel={`From your note, ${src.date}`}
-                  >
-                    <Text style={styles.sourceChipText}>
-                      From your note, {src.date}
-                    </Text>
-                  </Pressable>
-                ))}
+                {(msg.sources ?? [])
+                  .filter((src) => Boolean(src.note_id))
+                  .map((src, idx) => (
+                    <Pressable
+                      key={`${src.item_id}-${idx}`}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/note/[id]',
+                          params: { id: src.note_id, highlightItemId: src.item_id },
+                        })
+                      }
+                      style={({ pressed }) => [
+                        styles.sourceChip,
+                        pressed && styles.pressed,
+                      ]}
+                      hitSlop={4}
+                      accessibilityRole="button"
+                      accessibilityLabel={`From your note, ${src.date}`}
+                    >
+                      <Text style={styles.sourceChipText}>
+                        From your note, {src.date}
+                      </Text>
+                    </Pressable>
+                  ))}
               </View>
 
-              <Pressable
-                onPress={() => handleToggleListen(msg)}
-                style={styles.listenButton}
-                accessibilityRole="button"
-                accessibilityLabel={isSpeaking ? 'Stop listening' : 'Listen to reply'}
-              >
-                {isSpeaking ? (
-                  <Square size={14} color={colors.textPrimary} strokeWidth={1.75} />
-                ) : (
-                  <Volume2 size={15} color={colors.textSecondary} strokeWidth={1.5} />
-                )}
-                <Text style={styles.listenText}>
-                  {isSpeaking ? 'Stop' : 'Listen'}
-                </Text>
-              </Pressable>
+              <View style={styles.replyControls}>
+                {onSaveToLearn ? (
+                  <Pressable
+                    onPress={() => onSaveToLearn(msg)}
+                    style={styles.listenButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Save to learn"
+                  >
+                    <Plus size={14} color={colors.textSecondary} strokeWidth={1.5} />
+                    <Text style={styles.listenText}>To learn</Text>
+                  </Pressable>
+                ) : null}
+
+                <Pressable
+                  onPress={() => handleToggleListen(msg)}
+                  style={styles.listenButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={isSpeaking ? 'Stop listening' : 'Listen to reply'}
+                >
+                  {isSpeaking ? (
+                    <Square size={14} color={colors.textPrimary} strokeWidth={1.75} />
+                  ) : (
+                    <Volume2 size={15} color={colors.textSecondary} strokeWidth={1.5} />
+                  )}
+                  <Text style={styles.listenText}>
+                    {isSpeaking ? 'Stop' : 'Listen'}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           </View>
         );
@@ -194,6 +212,11 @@ const styles = StyleSheet.create({
     gap: 4,
     minHeight: layout.minTouchTarget - 10,
     paddingHorizontal: spacing.xs,
+  },
+  replyControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   listenText: {
     ...typography.caption,

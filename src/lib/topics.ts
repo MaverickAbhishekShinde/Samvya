@@ -14,6 +14,7 @@ export interface TopicHubData {
   topic: TopicRow;
   openDoubts: TopicHubItem[];
   recentNotes: TopicHubItem[];
+  askTodos: TopicHubItem[];
   conversations: ConversationRow[];
 }
 
@@ -67,7 +68,7 @@ export async function fetchTopicHub(
     supabase
       .from('items')
       .select(
-        'id, note_id, user_id, type, text, source_quote, status, reminder_at, edited_by_user, topic_id, study_suggestions, created_at, notes!inner(recorded_at)'
+        'id, note_id, user_id, type, text, source_quote, status, reminder_at, edited_by_user, topic_id, study_suggestions, source_conversation_id, created_at, notes(recorded_at)'
       )
       .eq('user_id', userId)
       .eq('topic_id', topicId)
@@ -86,7 +87,7 @@ export async function fetchTopicHub(
   if (convsRes.error) throw convsRes.error;
 
   const mappedItems: TopicHubItem[] = ((itemsRes.data ?? []) as unknown as Array<
-    ItemRow & { notes: { recorded_at: string } | { recorded_at: string }[] }
+    ItemRow & { notes: { recorded_at: string } | { recorded_at: string }[] | null }
   >).map((row) => {
     const noteMeta = Array.isArray(row.notes) ? row.notes[0] : row.notes;
     return {
@@ -101,21 +102,26 @@ export async function fetchTopicHub(
       edited_by_user: row.edited_by_user,
       topic_id: row.topic_id,
       study_suggestions: row.study_suggestions ?? null,
+      source_conversation_id: row.source_conversation_id ?? null,
       created_at: row.created_at,
       note_recorded_at: noteMeta?.recorded_at ?? row.created_at,
     };
   });
 
-  // Never list 'todo' items as separate rows inside a topic hub
+  // Never list note-based 'todo' items as separate rows, except items explicitly saved from Ask
   const openDoubts = mappedItems.filter(
     (it) => it.type === 'doubt' && it.status === 'open'
   );
   const recentNotes = mappedItems.filter((it) => it.type === 'note');
+  const askTodos = mappedItems.filter(
+    (it) => it.type === 'todo' && Boolean(it.source_conversation_id)
+  );
 
   return {
     topic: topicData as TopicRow,
     openDoubts,
     recentNotes,
+    askTodos,
     conversations: (convsRes.data ?? []) as ConversationRow[],
   };
 }

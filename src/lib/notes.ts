@@ -365,6 +365,13 @@ export async function deleteItem(itemId: string, userId: string): Promise<void> 
 }
 
 export async function deleteAllUserData(userId: string): Promise<void> {
+  // Delete items explicitly too so items with note_id = null (saved from Ask) are removed
+  const { error: itemsError } = await supabase
+    .from('items')
+    .delete()
+    .eq('user_id', userId);
+  if (itemsError) throw itemsError;
+
   const { error: notesError } = await supabase
     .from('notes')
     .delete()

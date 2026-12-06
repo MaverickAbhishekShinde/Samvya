@@ -21,10 +21,12 @@ import { ChatMessageList } from '@/components/ChatMessageList';
 import { ConnectionCard } from '@/components/ConnectionCard';
 import { MoveToTopicSheet } from '@/components/MoveToTopicSheet';
 import { ReminderSheet } from '@/components/ReminderSheet';
+import { SaveToLearnSheet } from '@/components/SaveToLearnSheet';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   fetchConversationDetail,
   getOrCreateScopedConversation,
+  saveLearnItemFromChat,
   sendChatReply,
 } from '@/lib/chat';
 import {
@@ -117,6 +119,7 @@ export default function NoteScreen() {
   const { user } = useAuth();
   const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const inYourWordsY = useRef(0);
+  const learnUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [note, setNote] = useState<NoteRow | null>(null);
   const [items, setItems] = useState<ItemRow[]>([]);
@@ -149,6 +152,12 @@ export default function NoteScreen() {
   const [chatThinking, setChatThinking] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [lastFailedMessage, setLastFailedMessage] = useState<string | null>(null);
+  const [suggestedLearnMap, setSuggestedLearnMap] = useState<Record<string, string>>({});
+  const [learnSheetOpen, setLearnSheetOpen] = useState(false);
+  const [learnInitialText, setLearnInitialText] = useState('');
+  const [learnBanner, setLearnBanner] = useState<{ itemId: string; topicName: string } | null>(
+    null
+  );
 
   const loadNote = useCallback(async () => {
     if (!id) {
@@ -256,12 +265,47 @@ export default function NoteScreen() {
         skipSaveUser: isRetry,
       });
       setChatMessages((curr) => [...curr, result.message]);
+      if (result.suggestedLearnText) {
+        setSuggestedLearnMap((curr) => ({
+          ...curr,
+          [result.message.id]: result.suggestedLearnText as string,
+        }));
+      }
       setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 80);
     } catch (err) {
       setChatError(err instanceof Error ? err.message : "Couldn't answer. Try again");
       setLastFailedMessage(text);
     } finally {
       setChatThinking(false);
+    }
+  };
+
+  const handleOpenSaveToLearn = (msg: MessageRow) => {
+    setLearnInitialText(suggestedLearnMap[msg.id] ?? '');
+    setLearnSheetOpen(true);
+  };
+
+  const handleSaveLearnItem = async (text: string) => {
+    const saved = await saveLearnItemFromChat({
+      text,
+      sourceConversationId: conversationId,
+    });
+    setLearnBanner({ itemId: saved.itemId, topicName: saved.topicName });
+    if (learnUndoTimerRef.current) clearTimeout(learnUndoTimerRef.current);
+    learnUndoTimerRef.current = setTimeout(() => {
+      setLearnBanner(null);
+    }, 5000);
+  };
+
+  const handleUndoLearnItem = async () => {
+    if (!learnBanner || !user) return;
+    const { itemId } = learnBanner;
+    if (learnUndoTimerRef.current) clearTimeout(learnUndoTimerRef.current);
+    setLearnBanner(null);
+    try {
+      await deleteItem(itemId, user.id);
+    } catch {
+      // Ignore undo error if already removed
     }
   };
 
@@ -1040,6 +1084,7 @@ export default function NoteScreen() {
                     ? () => handleSendNoteChat(lastFailedMessage, true)
                     : undefined
                 }
+                onSaveToLearn={handleOpenSaveToLearn}
               />
             </View>
           ) : null}
@@ -1047,6 +1092,22 @@ export default function NoteScreen() {
 
         {!sortedMode ? (
           <View style={styles.bottomChatWrapper}>
+            {learnBanner ? (
+              <View style={styles.learnBannerRow}>
+                <Text style={styles.learnBannerText}>
+                  Added to {learnBanner.topicName}.
+                </Text>
+                <Pressable
+                  onPress={handleUndoLearnItem}
+                  style={styles.learnUndoButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Undo added to learn"
+                >
+                  <Text style={styles.learnUndoText}>Undo</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             {chatMessages.length === 0 ? (
               <ScrollView
                 horizontal
@@ -1101,6 +1162,13 @@ export default function NoteScreen() {
         userId={user?.id ?? null}
         onClose={() => setMoveTopicItem(null)}
         onSelectTopic={handleSelectTopic}
+      />
+
+      <SaveToLearnSheet
+        visible={learnSheetOpen}
+        initialText={learnInitialText}
+        onClose={() => setLearnSheetOpen(false)}
+        onSave={handleSaveLearnItem}
       />
     </SafeAreaView>
   );
@@ -1400,5 +1468,29 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.75,
+  },
+  learnBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.screenPadding,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.surface,
+    borderTopWidth: layout.borderWidth,
+    borderTopColor: colors.border,
+  },
+  learnBannerText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    flex: 1,
+  },
+  learnUndoButton: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  learnUndoText: {
+    ...typography.captionMedium,
+    color: colors.textPrimary,
+    textDecorationLine: 'underline',
   },
 });

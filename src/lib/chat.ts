@@ -180,6 +180,7 @@ export async function sendChatReply(params: {
   title: string | null;
   usedNotes: UsedContextNote[];
   focusTopic: { id: string; name: string } | null;
+  suggestedLearnText: string | null;
 }> {
   if (!isSupabaseConfigured) {
     throw new Error('Supabase is not configured.');
@@ -223,6 +224,44 @@ export async function sendChatReply(params: {
     title: (data.title as string | null) ?? null,
     usedNotes: (data.used_notes as UsedContextNote[]) ?? [],
     focusTopic: (data.focus_topic as { id: string; name: string } | null) ?? null,
+    suggestedLearnText: (data.suggested_learn_text as string | null) ?? null,
+  };
+}
+
+export async function saveLearnItemFromChat(params: {
+  text: string;
+  sourceConversationId: string | null;
+}): Promise<{ itemId: string; topicId: string | null; topicName: string }> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session?.access_token) throw new Error('Session expired.');
+
+  const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
+  const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
+
+  const res = await fetch(`${supabaseUrl}/functions/v1/save-learn-item`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.access_token}`,
+      apikey: supabaseAnonKey,
+    },
+    body: JSON.stringify({
+      text: params.text.trim(),
+      source_conversation_id: params.sourceConversationId,
+    }),
+  });
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.item_id) {
+    throw new Error(data?.error || 'Could not save item.');
+  }
+
+  return {
+    itemId: data.item_id as string,
+    topicId: (data.topic_id as string | null) ?? null,
+    topicName: (data.topic_name as string) || 'Topics',
   };
 }
 

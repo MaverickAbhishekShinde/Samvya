@@ -16,15 +16,17 @@ import { ArrowLeft, ChevronDown, ChevronUp, MoreHorizontal } from 'lucide-react-
 
 import { ChatInputBar } from '@/components/ChatInputBar';
 import { ChatMessageList } from '@/components/ChatMessageList';
+import { SaveToLearnSheet } from '@/components/SaveToLearnSheet';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   createScopedConversation,
   fetchConversationDetail,
   getOrCreateScopedConversation,
+  saveLearnItemFromChat,
   sendChatReply,
   type UsedContextNote,
 } from '@/lib/chat';
-import { reopenDoubt, resolveDoubt } from '@/lib/notes';
+import { deleteItem, reopenDoubt, resolveDoubt } from '@/lib/notes';
 import { cancelItemReminder } from '@/lib/reminders';
 import { supabase } from '@/lib/supabase';
 import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
@@ -52,6 +54,7 @@ export default function AskScreen() {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const initialSentRef = useRef(false);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const learnUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [conversationId, setConversationId] = useState<string | null>(
     paramConvId ?? null
@@ -59,6 +62,12 @@ export default function AskScreen() {
   const [doubtId, setDoubtId] = useState<string | null>(paramDoubtId ?? null);
   const [showClearPrompt, setShowClearPrompt] = useState(false);
   const [showUndoAnswered, setShowUndoAnswered] = useState(false);
+  const [suggestedLearnMap, setSuggestedLearnMap] = useState<Record<string, string>>({});
+  const [learnSheetOpen, setLearnSheetOpen] = useState(false);
+  const [learnInitialText, setLearnInitialText] = useState('');
+  const [learnBanner, setLearnBanner] = useState<{ itemId: string; topicName: string } | null>(
+    null
+  );
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [usedNotes, setUsedNotes] = useState<UsedContextNote[]>([]);
   const [notesExpanded, setNotesExpanded] = useState(false);
@@ -192,6 +201,12 @@ export default function AskScreen() {
           mode: 'text',
         });
         setMessages((curr) => [...curr, res.message]);
+        if (res.suggestedLearnText) {
+          setSuggestedLearnMap((curr) => ({
+            ...curr,
+            [res.message.id]: res.suggestedLearnText as string,
+          }));
+        }
         if (res.usedNotes.length > 0) {
           setUsedNotes(res.usedNotes);
         }
@@ -247,12 +262,44 @@ export default function AskScreen() {
     await reopenDoubt(doubtId).catch(() => {});
   };
 
+  const handleOpenSaveToLearn = (msg: MessageRow) => {
+    setLearnInitialText(suggestedLearnMap[msg.id] ?? '');
+    setLearnSheetOpen(true);
+  };
+
+  const handleSaveLearnItem = async (text: string) => {
+    const saved = await saveLearnItemFromChat({
+      text,
+      sourceConversationId: conversationId,
+    });
+    setLearnBanner({ itemId: saved.itemId, topicName: saved.topicName });
+    if (learnUndoTimerRef.current) clearTimeout(learnUndoTimerRef.current);
+    learnUndoTimerRef.current = setTimeout(() => {
+      setLearnBanner(null);
+    }, 5000);
+  };
+
+  const handleUndoLearnItem = async () => {
+    if (!learnBanner || !user) return;
+    const { itemId } = learnBanner;
+    if (learnUndoTimerRef.current) clearTimeout(learnUndoTimerRef.current);
+    setLearnBanner(null);
+    try {
+      await deleteItem(itemId, user.id);
+    } catch {
+      // Ignore undo error if already removed
+    }
+  };
+
   const handleNewChat = async () => {
     if (!user || thinking) return;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    if (learnUndoTimerRef.current) clearTimeout(learnUndoTimerRef.current);
     setErrorText(null);
     setLastFailedMsg(null);
     setMessages([]);
+    setSuggestedLearnMap({});
+    setLearnBanner(null);
     setUsedNotes([]);
     setNotesExpanded(false);
     setFocusTopicName(null);
@@ -414,10 +461,27 @@ export default function AskScreen() {
             thinking={thinking}
             errorText={errorText}
             onRetry={lastFailedMsg ? () => handleSend(lastFailedMsg, true) : undefined}
+            onSaveToLearn={handleOpenSaveToLearn}
           />
         </ScrollView>
 
         <View style={styles.bottomWrapper}>
+          {learnBanner ? (
+            <View style={styles.clearPromptRow}>
+              <Text style={styles.clearPromptText}>
+                Added to {learnBanner.topicName}.
+              </Text>
+              <Pressable
+                onPress={handleUndoLearnItem}
+                style={styles.clearActionTextButton}
+                accessibilityRole="button"
+                accessibilityLabel="Undo added to learn"
+              >
+                <Text style={styles.undoLinkText}>Undo</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           {showUndoAnswered ? (
             <View style={styles.clearPromptRow}>
               <Text style={styles.clearPromptText}>Marked as answered.</Text>
@@ -486,6 +550,13 @@ export default function AskScreen() {
           />
         </View>
       </KeyboardAvoidingView>
+
+      <SaveToLearnSheet
+        visible={learnSheetOpen}
+        initialText={learnInitialText}
+        onClose={() => setLearnSheetOpen(false)}
+        onSave={handleSaveLearnItem}
+      />
     </SafeAreaView>
   );
 }

@@ -260,7 +260,7 @@ export async function getScopedChatContext(params: {
 
       const { data: topicItems } = await supabase
         .from('items')
-        .select('id, note_id, type, text, notes!inner(title, recorded_at)')
+        .select('id, note_id, type, text, created_at, notes(title, recorded_at)')
         .eq('topic_id', scopeId)
         .eq('user_id', userId)
         .neq('status', 'superseded')
@@ -269,16 +269,14 @@ export async function getScopedChatContext(params: {
 
       for (const row of topicItems ?? []) {
         const noteMeta = Array.isArray(row.notes) ? row.notes[0] : row.notes;
-        if (noteMeta) {
-          addItem({
-            id: row.id,
-            note_id: row.note_id,
-            type: row.type,
-            text: row.text,
-            note_title: noteMeta.title,
-            note_recorded_at: noteMeta.recorded_at,
-          });
-        }
+        addItem({
+          id: row.id,
+          note_id: row.note_id ?? '',
+          type: row.type,
+          text: row.text,
+          note_title: noteMeta?.title ?? 'From Ask',
+          note_recorded_at: noteMeta?.recorded_at ?? row.created_at,
+        });
       }
     }
   } else if (scopeType === 'doubt' && scopeId) {
@@ -369,7 +367,7 @@ export async function getScopedChatContext(params: {
   if (scopeType === 'home' && itemMap.size < 8) {
     const { data: recent } = await supabase
       .from('items')
-      .select('id, note_id, type, text, notes!inner(title, recorded_at)')
+      .select('id, note_id, type, text, created_at, notes(title, recorded_at)')
       .eq('user_id', userId)
       .neq('status', 'superseded')
       .order('created_at', { ascending: false })
@@ -378,16 +376,14 @@ export async function getScopedChatContext(params: {
     for (const row of recent ?? []) {
       if (itemMap.size >= 15) break;
       const noteMeta = Array.isArray(row.notes) ? row.notes[0] : row.notes;
-      if (noteMeta) {
-        addItem({
-          id: row.id,
-          note_id: row.note_id,
-          type: row.type,
-          text: row.text,
-          note_title: noteMeta.title,
-          note_recorded_at: noteMeta.recorded_at,
-        });
-      }
+      addItem({
+        id: row.id,
+        note_id: row.note_id ?? '',
+        type: row.type,
+        text: row.text,
+        note_title: noteMeta?.title ?? 'From Ask',
+        note_recorded_at: noteMeta?.recorded_at ?? row.created_at,
+      });
     }
   }
 

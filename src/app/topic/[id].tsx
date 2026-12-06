@@ -207,10 +207,15 @@ export default function TopicHubScreen() {
     );
   }
 
-  const { topic, openDoubts, recentNotes, conversations } = data;
+  const { topic, openDoubts, recentNotes, askTodos, conversations } = data;
   const visibleDoubts = showAllDoubts ? openDoubts : openDoubts.slice(0, 3);
   const visibleNotes = showAllNotes ? recentNotes : recentNotes.slice(0, 3);
   const canTruncateSummary = Boolean(topic.summary && topic.summary.length > 180);
+  const formatAskDate = (iso: string) => {
+    const d = new Date(iso);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `From Ask, ${d.getDate()} ${months[d.getMonth()]}`;
+  };
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -401,6 +406,32 @@ export default function TopicHubScreen() {
               </View>
             )}
           </View>
+
+          {askTodos.length > 0 ? (
+            <View style={styles.section}>
+              <Text style={styles.sectionHeading}>Saved to learn</Text>
+              <View style={styles.rowsList}>
+                {askTodos.map((item) => (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => {
+                      if (item.source_conversation_id) {
+                        router.push(`/chat/${item.source_conversation_id}` as Href);
+                      }
+                    }}
+                    style={({ pressed }) => [styles.itemRow, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.text}
+                  >
+                    <Text style={styles.itemText}>{item.text}</Text>
+                    <Text style={styles.caption}>
+                      {formatAskDate(item.created_at)}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ) : null}
 
           {/* 4. Conversations */}
           <View style={styles.section}>
