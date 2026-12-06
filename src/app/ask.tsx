@@ -1,40 +1,369 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft } from 'lucide-react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-react-native';
 
-import { colors, layout, spacing, typography } from '@/theme/tokens';
+import { ChatInputBar } from '@/components/ChatInputBar';
+import { ChatMessageList } from '@/components/ChatMessageList';
+import { useAuth } from '@/contexts/AuthContext';
+import {
+  createScopedConversation,
+  fetchConversationDetail,
+  getOrCreateScopedConversation,
+  sendChatReply,
+  type UsedContextNote,
+} from '@/lib/chat';
+import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
+import type { MessageRow } from '@/types/database';
+import { formatDayHeader } from '@/utils/dates';
 import { navigateBackOrHome } from '@/utils/navigation';
 
+const ASK_SUGGESTIONS = [
+  'What have I learned this week?',
+  'What am I confused about?',
+  'What should I revisit?',
+];
+
 export default function AskScreen() {
+  const { conversationId: paramConvId, initialMessage } = useLocalSearchParams<{
+    conversationId?: string;
+    initialMessage?: string;
+  }>();
+  const { user } = useAuth();
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const initialSentRef = useRef(false);
+
+  const [conversationId, setConversationId] = useState<string | null>(
+    paramConvId ?? null
+  );
+  const [messages, setMessages] = useState<MessageRow[]>([]);
+  const [usedNotes, setUsedNotes] = useState<UsedContextNote[]>([]);
+  const [notesExpanded, setNotesExpanded] = useState(false);
+  const [focusTopicName, setFocusTopicName] = useState<string | null>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [draft, setDraft] = useState('');
+  const [thinking, setThinking] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [lastFailedMsg, setLastFailedMsg] = useState<string | null>(null);
+
+  const hydrateFromConversation = useCallback(async (convId: string) => {
+    const detail = await fetchConversationDetail(convId);
+    if (!detail) return;
+    setMessages(detail.messages);
+
+    const uniqueNotes = new Map<string, UsedContextNote>();
+    for (const m of detail.messages) {
+      for (const s of m.sources ?? []) {
+        if (!uniqueNotes.has(s.note_id)) {
+          uniqueNotes.set(s.note_id, {
+            note_id: s.note_id,
+            title: s.quote,
+            recorded_at: s.date,
+          });
+        }
+      }
+    }
+    setUsedNotes(uniqueNotes.size > 0 ? Array.from(uniqueNotes.values()) : []);
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    (async () => {
+      try {
+        if (paramConvId) {
+          if (!active) return;
+          setConversationId(paramConvId);
+          await hydrateFromConversation(paramConvId);
+        } else {
+          const conv = await getOrCreateScopedConversation({
+            userId: user.id,
+            scopeType: 'home',
+            scopeId: null,
+          });
+          if (!active) return;
+          setConversationId(conv.id);
+          await hydrateFromConversation(conv.id);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [user, paramConvId, hydrateFromConversation]);
+
+  const handleSend = useCallback(
+    async (overrideText?: string, isRetry = false) => {
+      if (!user || thinking) return;
+      const text = (overrideText ?? draft).trim();
+      if (!text) return;
+
+      setErrorText(null);
+      setLastFailedMsg(null);
+      if (!overrideText) setDraft('');
+
+      let activeConvId = conversationId;
+      if (!activeConvId) {
+        try {
+          const conv = await createScopedConversation({
+            userId: user.id,
+            scopeType: 'home',
+            scopeId: null,
+          });
+          activeConvId = conv.id;
+          setConversationId(conv.id);
+        } catch {
+          setErrorText("Couldn't answer. Try again");
+          setLastFailedMsg(text);
+          return;
+        }
+      }
+
+      if (!isRetry) {
+        const tempMsg: MessageRow = {
+          id: `temp-${Date.now()}`,
+          conversation_id: activeConvId,
+          user_id: user.id,
+          role: 'user',
+          content: text,
+          sources: [],
+          created_at: new Date().toISOString(),
+        };
+        setMessages((curr) => [...curr, tempMsg]);
+      }
+
+      setThinking(true);
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+
+      try {
+        const res = await sendChatReply({
+          conversationId: activeConvId,
+          message: text,
+          skipSaveUser: isRetry,
+          mode: 'text',
+        });
+        setMessages((curr) => [...curr, res.message]);
+        if (res.usedNotes.length > 0) {
+          setUsedNotes(res.usedNotes);
+        }
+        if (res.focusTopic) {
+          setFocusTopicName(res.focusTopic.name);
+        }
+        setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+      } catch (err) {
+        setErrorText(
+          err instanceof Error ? err.message : "Couldn't answer. Try again"
+        );
+        setLastFailedMsg(text);
+      } finally {
+        setThinking(false);
+      }
+    },
+    [user, thinking, draft, conversationId]
+  );
+
+  useEffect(() => {
+    if (!loading && conversationId && initialMessage && !initialSentRef.current) {
+      initialSentRef.current = true;
+      handleSend(initialMessage);
+    }
+  }, [loading, conversationId, initialMessage, handleSend]);
+
+  const handleNewChat = async () => {
+    if (!user || thinking) return;
+    setErrorText(null);
+    setLastFailedMsg(null);
+    setMessages([]);
+    setUsedNotes([]);
+    setNotesExpanded(false);
+    setFocusTopicName(null);
+    try {
+      const conv = await createScopedConversation({
+        userId: user.id,
+        scopeType: 'home',
+        scopeId: null,
+      });
+      setConversationId(conv.id);
+    } catch {
+      setConversationId(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        <View style={styles.header}>
+          <Pressable
+            onPress={navigateBackOrHome}
+            style={styles.backButton}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+          >
+            <ArrowLeft size={22} color={colors.textPrimary} strokeWidth={1.5} />
+          </Pressable>
+          <Text style={styles.headerTitle}>Ask</Text>
+          <View style={styles.newChatButton} />
+        </View>
+        <View style={styles.center}>
+          <ActivityIndicator color={colors.textSecondary} size="small" />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      <View style={styles.header}>
-        <Pressable
-          onPress={navigateBackOrHome}
-          style={styles.backButton}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-        >
-          <ArrowLeft size={22} color={colors.textPrimary} strokeWidth={1.5} />
-        </Pressable>
-        <Text style={styles.headerTitle}>Ask</Text>
-        <View style={styles.backButton} />
-      </View>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={styles.header}>
+          <Pressable
+            onPress={navigateBackOrHome}
+            style={styles.backButton}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+          >
+            <ArrowLeft size={22} color={colors.textPrimary} strokeWidth={1.5} />
+          </Pressable>
+          <Text style={styles.headerTitle}>Ask</Text>
+          <Pressable
+            onPress={handleNewChat}
+            disabled={thinking}
+            style={styles.newChatButton}
+            accessibilityRole="button"
+            accessibilityLabel="New chat"
+          >
+            <Text style={styles.newChatText}>New chat</Text>
+          </Pressable>
+        </View>
 
-      <View style={styles.center}>
-        <Text style={styles.placeholderText}>
-          Ask about what you have learned will be wired here in Phase D.
-        </Text>
-      </View>
+        {usedNotes.length > 0 || focusTopicName ? (
+          <View style={styles.contextBanner}>
+            {focusTopicName ? (
+              <Text style={styles.handoffText}>
+                Now talking about {focusTopicName}
+              </Text>
+            ) : null}
+
+            {usedNotes.length > 0 ? (
+              <>
+                <Pressable
+                  onPress={() => setNotesExpanded((prev) => !prev)}
+                  style={styles.contextHeader}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Using ${usedNotes.length} of your notes`}
+                >
+                  <Text style={styles.contextText}>
+                    Using {usedNotes.length} of your{' '}
+                    {usedNotes.length === 1 ? 'note' : 'notes'}
+                  </Text>
+                  {notesExpanded ? (
+                    <ChevronUp size={15} color={colors.textSecondary} strokeWidth={1.5} />
+                  ) : (
+                    <ChevronDown size={15} color={colors.textSecondary} strokeWidth={1.5} />
+                  )}
+                </Pressable>
+
+                {notesExpanded ? (
+                  <View style={styles.contextList}>
+                    {usedNotes.map((n) => (
+                      <Pressable
+                        key={n.note_id}
+                        onPress={() => router.push(`/note/${n.note_id}`)}
+                        style={styles.contextNoteRow}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open note ${n.title}`}
+                      >
+                        <Text style={styles.contextNoteTitle} numberOfLines={1}>
+                          {n.title}
+                        </Text>
+                        <Text style={styles.contextNoteDate}>
+                          {n.recorded_at.includes('T')
+                            ? formatDayHeader(n.recorded_at)
+                            : n.recorded_at}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+              </>
+            ) : null}
+          </View>
+        ) : null}
+
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={styles.messagesScroll}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <ChatMessageList
+            messages={messages}
+            userId={user?.id ?? null}
+            thinking={thinking}
+            errorText={errorText}
+            onRetry={lastFailedMsg ? () => handleSend(lastFailedMsg, true) : undefined}
+          />
+        </ScrollView>
+
+        <View style={styles.bottomWrapper}>
+          {messages.length === 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.suggestionsRow}
+            >
+              {ASK_SUGGESTIONS.map((chip) => (
+                <Pressable
+                  key={chip}
+                  onPress={() => handleSend(chip)}
+                  style={({ pressed }) => [
+                    styles.suggestionChip,
+                    pressed && styles.pressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={chip}
+                >
+                  <Text style={styles.suggestionChipText}>{chip}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : null}
+
+          <ChatInputBar
+            value={draft}
+            onChangeText={setDraft}
+            onSend={() => handleSend()}
+            placeholder="Ask about what you've learned"
+            disabled={thinking}
+          />
+        </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
+  flex: { flex: 1 },
+  container: { flex: 1, backgroundColor: colors.background },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -53,15 +382,94 @@ const styles = StyleSheet.create({
   headerTitle: {
     ...typography.bodyMedium,
   },
+  newChatButton: {
+    minWidth: 72,
+    minHeight: layout.minTouchTarget,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xs,
+  },
+  newChatText: {
+    ...typography.captionMedium,
+    color: colors.textSecondary,
+  },
+  contextBanner: {
+    borderBottomWidth: layout.borderWidth,
+    borderBottomColor: colors.border,
+    paddingHorizontal: spacing.screenPadding,
+    paddingVertical: spacing.xs,
+  },
+  handoffText: {
+    ...typography.caption,
+    color: colors.textTertiary,
+    textAlign: 'center',
+    paddingTop: spacing.xs,
+  },
+  contextHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    minHeight: layout.minTouchTarget,
+  },
+  contextText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+  },
+  contextList: {
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.xs,
+    gap: spacing.xs,
+  },
+  contextNoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
+    borderRadius: radii.card - 4,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs + 2,
+  },
+  contextNoteTitle: {
+    ...typography.captionMedium,
+    flex: 1,
+  },
+  contextNoteDate: {
+    ...typography.caption,
+    color: colors.textTertiary,
+  },
   center: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing.screenPadding,
   },
-  placeholderText: {
-    ...typography.body,
-    color: colors.textSecondary,
-    textAlign: 'center',
+  messagesScroll: {
+    paddingHorizontal: spacing.screenPadding,
+    paddingVertical: spacing.lg,
+  },
+  bottomWrapper: {
+    backgroundColor: colors.background,
+  },
+  suggestionsRow: {
+    paddingHorizontal: spacing.screenPadding,
+    paddingVertical: spacing.xs,
+    gap: spacing.sm,
+  },
+  suggestionChip: {
+    minHeight: layout.minTouchTarget,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    justifyContent: 'center',
+  },
+  suggestionChipText: {
+    ...typography.captionMedium,
+    color: colors.textPrimary,
+  },
+  pressed: {
+    opacity: 0.75,
   },
 });

@@ -479,8 +479,8 @@ export default function TopicHubScreen() {
           });
           setSelectedDoubt(null);
           router.push({
-            pathname: '/chat/[id]' as never,
-            params: { id: conv.id, initialMessage: doubt.text },
+            pathname: '/ask' as never,
+            params: { conversationId: conv.id, initialMessage: doubt.text },
           });
         }}
         onToggleAnswered={async (doubt) => {
