@@ -205,6 +205,11 @@ export default function HomeScreen() {
           const outcome = await processRecordingWithBackend(item);
           if (outcome.kind === 'success' || outcome.kind === 'no_speech') {
             await removePendingRecording(item.id);
+          } else if (outcome.kind === 'ask_intent') {
+            await updatePendingRecording(item.id, {
+              status: 'ask_intent',
+              askTranscript: outcome.transcript,
+            });
           } else if (outcome.kind === 'unauthorized') {
             await updatePendingRecording(item.id, { status: 'waiting_connection' });
             break;
@@ -441,18 +446,62 @@ export default function HomeScreen() {
                             <View key={item.id} style={styles.noteCard}>
                               <View style={styles.noteCardHeader}>
                                 <Text style={styles.noteTitle}>
-                                  {item.status === 'waiting_connection'
-                                    ? 'Waiting for connection'
-                                    : item.status === 'failed'
-                                      ? "Couldn't process this. Try again"
-                                      : 'Processing…'}
+                                  {item.status === 'ask_intent'
+                                    ? 'That sounds like a question for Ask.'
+                                    : item.status === 'waiting_connection'
+                                      ? 'Waiting for connection'
+                                      : item.status === 'failed'
+                                        ? "Couldn't process this. Try again"
+                                        : 'Processing…'}
                                 </Text>
                                 <Text style={styles.noteTime}>
                                   {formatRelativeTime(item.recordedAt)}
                                 </Text>
                               </View>
-                              {item.status === 'failed' ||
-                              item.status === 'waiting_connection' ? (
+                              {item.status === 'ask_intent' && item.askTranscript ? (
+                                <>
+                                  <Text style={styles.notePreview} numberOfLines={2}>
+                                    “{item.askTranscript}”
+                                  </Text>
+                                  <View style={styles.pendingActions}>
+                                    <Pressable
+                                      onPress={async () => {
+                                        const text = item.askTranscript ?? '';
+                                        await removePendingRecording(item.id);
+                                        loadData(false);
+                                        router.push({
+                                          pathname: '/ask' as never,
+                                          params: { initialMessage: text },
+                                        });
+                                      }}
+                                      style={styles.pendingActionButton}
+                                      accessibilityRole="button"
+                                      accessibilityLabel="Ask it"
+                                    >
+                                      <Text style={styles.pendingActionText}>Ask it</Text>
+                                    </Pressable>
+                                    <Pressable
+                                      onPress={() =>
+                                        router.push({
+                                          pathname: '/processing',
+                                          params: {
+                                            pendingId: item.id,
+                                            forceCapture: '1',
+                                          },
+                                        })
+                                      }
+                                      style={styles.pendingActionButton}
+                                      accessibilityRole="button"
+                                      accessibilityLabel="Save as note instead"
+                                    >
+                                      <Text style={styles.pendingDiscardText}>
+                                        Save as note instead
+                                      </Text>
+                                    </Pressable>
+                                  </View>
+                                </>
+                              ) : item.status === 'failed' ||
+                                item.status === 'waiting_connection' ? (
                                 <View style={styles.pendingActions}>
                                   <Pressable
                                     onPress={() => handleRetryPending(item)}

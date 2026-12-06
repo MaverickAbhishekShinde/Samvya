@@ -8,12 +8,13 @@ const corsHeaders = {
 };
 
 const SYSTEM_INSTRUCTION =
-  "You turn a learner's spoken ramble into a faithful written note. The speaker uses English, Hinglish, or both. Write Hinglish in Roman script exactly as spoken; never translate. Never add facts, never correct the speaker, never summarize away detail. Remove only fillers, false starts and repetition. Then extract items the speaker actually expressed into three types: 'note' (something they understood or want to remember, max 25 words), 'doubt' (a specific question they don't understand), or 'todo' (a topic they want to learn or read later). If the speaker explicitly says where to put something (such as 'add this to doubts' or 'put this in to do'), obey that. For each item copy a supporting sentence verbatim from your clean text. If a time for a reminder was spoken, resolve it using the provided current datetime and timezone. If nothing is learnable, return an empty items list. Return only JSON matching the schema.";
+  "You turn a learner's spoken ramble into a faithful written note. The speaker uses English, Hinglish, or both. Write Hinglish in Roman script exactly as spoken; never translate. Never add facts, never correct the speaker, never summarize away detail. Remove only fillers, false starts and repetition. First classify intent: 'ask' if the speaker is addressing the app and asking about their own notes, history, progress or plans (for example 'what did I say about X', 'what am I confused about', 'what is on my list', 'what should I revisit', 'summarize this week') or telling the app to do something; 'capture' for everything else, including subject questions like 'what is entropy?' (those stay doubts) and any ramble about learning. When unsure, choose 'capture'. If intent is 'ask', you may return an empty items list. Otherwise extract items the speaker actually expressed into three types: 'note' (something they understood or want to remember, max 25 words), 'doubt' (a specific question they don't understand), or 'todo' (a topic they want to learn or read later). If the speaker explicitly says where to put something (such as 'add this to doubts' or 'put this in to do'), obey that. For each item copy a supporting sentence verbatim from your clean text. If a time for a reminder was spoken, resolve it using the provided current datetime and timezone. If nothing is learnable, return an empty items list. Return only JSON matching the schema.";
 
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
     has_speech: { type: 'BOOLEAN' },
+    intent: { type: 'STRING', enum: ['capture', 'ask'] },
     raw_transcript: { type: 'STRING' },
     clean_text: { type: 'STRING' },
     title: { type: 'STRING' },
@@ -31,7 +32,7 @@ const RESPONSE_SCHEMA = {
       },
     },
   },
-  required: ['has_speech', 'raw_transcript', 'clean_text', 'title', 'items'],
+  required: ['has_speech', 'intent', 'raw_transcript', 'clean_text', 'title', 'items'],
 };
 
 const TOPIC_LINK_INSTRUCTION =
@@ -65,6 +66,7 @@ interface ExtractedItem {
 
 interface GeminiNoteResult {
   has_speech: boolean;
+  intent: 'capture' | 'ask';
   raw_transcript: string;
   clean_text: string;
   title: string;
@@ -186,6 +188,7 @@ Deno.serve(async (req) => {
     let durationSec = 0;
     let currentDatetime = new Date().toISOString();
     let timezone = 'UTC';
+    let forceCapture = false;
 
     if (contentType.includes('application/json')) {
       const body = await req.json().catch(() => null);
@@ -198,6 +201,7 @@ Deno.serve(async (req) => {
       durationSec = Math.max(0, Math.round(Number(body.duration_sec ?? 0)));
       currentDatetime = body.current_datetime || currentDatetime;
       timezone = body.timezone || 'UTC';
+      forceCapture = Boolean(body.force_capture);
     } else {
       const formData = await req.formData();
       const audioFile = formData.get('audio');
@@ -213,6 +217,7 @@ Deno.serve(async (req) => {
       currentDatetime =
         (formData.get('current_datetime') as string | null) ?? currentDatetime;
       timezone = (formData.get('timezone') as string | null) ?? 'UTC';
+      forceCapture = formData.get('force_capture') === 'true';
 
       const audioBytes = new Uint8Array(await audioFile.arrayBuffer());
       base64Audio = uint8ToBase64(audioBytes);
@@ -279,6 +284,27 @@ Deno.serve(async (req) => {
 
     if (!parsed.has_speech || !parsed.raw_transcript?.trim()) {
       return jsonResponse({ has_speech: false }, 200);
+    }
+
+    if (!forceCapture && parsed.intent === 'ask') {
+      await supabase.from('events').insert({
+        user_id: user.id,
+        name: 'recording_routed_to_ask',
+        props: { duration_sec: durationSec },
+      });
+      return jsonResponse({
+        has_speech: true,
+        intent: 'ask',
+        transcript: parsed.raw_transcript.trim(),
+      });
+    }
+
+    if (forceCapture) {
+      await supabase.from('events').insert({
+        user_id: user.id,
+        name: 'route_overridden',
+        props: { duration_sec: durationSec },
+      });
     }
 
     const cleanText = parsed.clean_text?.trim() || parsed.raw_transcript.trim();

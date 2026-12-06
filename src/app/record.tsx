@@ -327,6 +327,9 @@ export default function RecordScreen() {
         <Text style={styles.helperText} maxFontSizeMultiplier={1.3}>
           {prompt}
         </Text>
+        <Text style={styles.askHintText} maxFontSizeMultiplier={1.2}>
+          To ask about your notes, use Ask.
+        </Text>
       </View>
 
       <View style={styles.centerBlock}>
@@ -370,10 +373,16 @@ const styles = StyleSheet.create({
   topPrompt: {
     paddingTop: spacing.xl,
     alignItems: 'center',
+    gap: spacing.xs,
   },
   helperText: {
     ...typography.body,
     color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  askHintText: {
+    ...typography.caption,
+    color: colors.textTertiary,
     textAlign: 'center',
   },
   centerBlock: {
