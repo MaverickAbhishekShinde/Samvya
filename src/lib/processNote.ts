@@ -7,6 +7,7 @@ export type ProcessStep = 'listening' | 'extracting';
 
 export type ProcessNoteOutcome =
   | { kind: 'success'; noteId: string }
+  | { kind: 'ask_intent'; transcript: string }
   | { kind: 'no_speech' }
   | { kind: 'ai_not_configured' }
   | { kind: 'unauthorized' }
@@ -23,7 +24,8 @@ function getMimeType(uri: string): string {
 
 export async function processRecordingWithBackend(
   recording: PendingRecording,
-  onStep?: (step: ProcessStep) => void
+  onStep?: (step: ProcessStep) => void,
+  forceCapture = false
 ): Promise<ProcessNoteOutcome> {
   if (!isSupabaseConfigured) {
     return { kind: 'failed', message: 'Supabase is not configured.' };
@@ -74,6 +76,7 @@ export async function processRecordingWithBackend(
         duration_sec: recording.durationSec,
         current_datetime: new Date().toISOString(),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        force_capture: forceCapture,
       }),
     });
 
@@ -107,6 +110,10 @@ export async function processRecordingWithBackend(
 
     if (data?.has_speech === false) {
       return { kind: 'no_speech' };
+    }
+
+    if (data?.intent === 'ask' && typeof data?.transcript === 'string') {
+      return { kind: 'ask_intent', transcript: data.transcript };
     }
 
     if (typeof data?.note_id === 'string') {

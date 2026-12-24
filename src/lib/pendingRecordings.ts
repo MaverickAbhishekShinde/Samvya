@@ -4,7 +4,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 const PENDING_QUEUE_KEY = 'samvya_pending_recordings_v1';
 const ACTIVE_RECORDING_KEY = 'samvya_active_recording_v1';
 
-export type PendingStatus = 'waiting_connection' | 'processing' | 'failed';
+export type PendingStatus = 'waiting_connection' | 'processing' | 'failed' | 'ask_intent';
 
 export interface PendingRecording {
   id: string;
@@ -13,6 +13,7 @@ export interface PendingRecording {
   durationSec: number;
   status: PendingStatus;
   errorMessage?: string;
+  askTranscript?: string;
 }
 
 export interface ActiveRecordingMarker {

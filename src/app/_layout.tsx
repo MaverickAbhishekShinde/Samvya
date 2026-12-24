@@ -41,13 +41,19 @@ function RootNavigator({ fontsReady }: { fontsReady: boolean }) {
     if (!fontsReady || isLoading || !session) return;
 
     const handleNotificationData = (data: Record<string, unknown> | undefined) => {
-      const noteId = typeof data?.noteId === 'string' ? data.noteId : null;
+      const noteId = typeof data?.noteId === 'string' && data.noteId ? data.noteId : null;
+      const conversationId =
+        typeof data?.conversationId === 'string' && data.conversationId
+          ? data.conversationId
+          : null;
       const itemId = typeof data?.itemId === 'string' ? data.itemId : undefined;
       if (noteId) {
         router.push({
           pathname: '/note/[id]',
           params: itemId ? { id: noteId, highlightItemId: itemId } : { id: noteId },
         });
+      } else if (conversationId) {
+        router.push(`/chat/${conversationId}` as never);
       }
     };
 
@@ -98,6 +104,11 @@ function RootNavigator({ fontsReady }: { fontsReady: boolean }) {
         }}
       />
       <Stack.Screen name="note/[id]" />
+      <Stack.Screen name="topic/[id]" />
+      <Stack.Screen name="ask" />
+      <Stack.Screen name="chat/[id]" />
+      <Stack.Screen name="conversations/[topicId]" />
+      <Stack.Screen name="wrap-up/[conversationId]" />
       <Stack.Screen name="settings" />
     </Stack>
   );

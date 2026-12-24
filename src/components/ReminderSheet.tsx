@@ -93,7 +93,8 @@ export function ReminderSheet({ visible, item, onClose, onSave }: ReminderSheetP
       if (granted) {
         await scheduleItemReminder({
           itemId: item.id,
-          noteId: item.note_id,
+          noteId: item.note_id ?? '',
+          conversationId: item.source_conversation_id ?? null,
           itemText: item.text,
           fireAt: date,
         });

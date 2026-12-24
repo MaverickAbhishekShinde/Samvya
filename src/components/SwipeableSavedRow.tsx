@@ -9,33 +9,47 @@ import {
 } from 'react-native';
 import { Bell, Check } from 'lucide-react-native';
 
-import type { SavedItemRow } from '@/lib/notes';
+import type { DoubtListItem } from '@/lib/notes';
 import { formatReminderLabel } from '@/lib/reminders';
 import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
 import { formatDayHeader } from '@/utils/dates';
 
-interface SwipeableSavedRowProps {
-  item: SavedItemRow;
+interface SwipeableDoubtRowProps {
+  item: DoubtListItem;
   onPress: () => void;
   onToggleDone: () => void;
 }
 
 const ACTION_WIDTH = 96;
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatAnsweredDate(isoDate: string): string {
+  const date = new Date(isoDate);
+  return `Answered ${date.getDate()} ${MONTHS[date.getMonth()]}`;
+}
+
+function formatAskedAgo(isoDate: string): string {
+  const diffMs = Date.now() - new Date(isoDate).getTime();
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin < 2) return 'Asked just now';
+  if (diffMin < 60) return `Asked ${diffMin}m ago`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `Asked ${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return 'Asked 1 day ago';
+  return `Asked ${diffDays} days ago`;
+}
+
 export function SwipeableSavedRow({
   item,
   onPress,
   onToggleDone,
-}: SwipeableSavedRowProps) {
+}: SwipeableDoubtRowProps) {
   const translateX = useRef(new Animated.Value(0)).current;
   const isOpenRef = useRef(false);
 
-  const actionLabel =
-    item.status === 'done'
-      ? 'Reopen'
-      : item.type === 'question'
-        ? 'Answered'
-        : 'Done';
+  const actionLabel = item.status === 'done' ? 'Reopen' : 'Answered';
 
   const snapTo = (toValue: number) => {
     isOpenRef.current = toValue !== 0;
@@ -105,8 +119,27 @@ export function SwipeableSavedRow({
             {item.text}
           </Text>
           <View style={styles.metaRow}>
-            <Text style={styles.metaText}>{formatDayHeader(item.note_recorded_at)}</Text>
-            {item.reminder_at && item.status !== 'done' ? (
+            <View style={styles.metaLeft}>
+              <Text style={styles.metaText}>
+                {formatDayHeader(item.note_recorded_at)}
+              </Text>
+              {item.topic_name ? (
+                <View style={styles.topicTag}>
+                  <Text style={styles.topicTagText} numberOfLines={1}>
+                    {item.topic_name}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            {item.status === 'done' && item.answered_at ? (
+              <Text style={styles.metaText}>
+                {formatAnsweredDate(item.answered_at)}
+              </Text>
+            ) : item.status === 'open' && item.last_asked_at ? (
+              <Text style={styles.metaText}>
+                {formatAskedAgo(item.last_asked_at)}
+              </Text>
+            ) : item.reminder_at && item.status !== 'done' ? (
               <View style={styles.reminderPill}>
                 <Bell size={12} color={colors.textSecondary} strokeWidth={1.75} />
                 <Text style={styles.metaText}>{formatReminderLabel(item.reminder_at)}</Text>
@@ -171,9 +204,29 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
+  metaLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexShrink: 1,
+  },
   metaText: {
     ...typography.caption,
     color: colors.textTertiary,
+  },
+  topicTag: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    maxWidth: 160,
+  },
+  topicTagText: {
+    ...typography.caption,
+    fontSize: 12,
+    color: colors.textSecondary,
   },
   reminderPill: {
     flexDirection: 'row',

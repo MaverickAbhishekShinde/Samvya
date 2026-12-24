@@ -186,7 +186,7 @@ export async function respondToConnection(params: {
   } else if (response === 'Save to learn later') {
     await supabase
       .from('items')
-      .update({ type: 'to_learn', status: 'open' })
+      .update({ type: 'todo', status: 'open' })
       .eq('id', connection.new_item_id);
   }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AudioModule,
   AudioQuality,
@@ -24,6 +25,9 @@ import {
 } from '@/lib/pendingRecordings';
 import { colors, layout, radii, spacing, typography } from '@/theme/tokens';
 import { navigateBackOrHome } from '@/utils/navigation';
+
+const FIRST_RECORD_KEY = 'samvya_has_recorded_v1';
+const FIRST_TIME_PROMPT = 'What are you learning right now?';
 
 const HELPER_PROMPTS = [
   'What did you learn today?',
@@ -58,11 +62,21 @@ type ScreenPhase = 'checking' | 'rationale' | 'denied' | 'recording' | 'too_shor
 
 export default function RecordScreen() {
   const [phase, setPhase] = useState<ScreenPhase>('checking');
-  const [prompt] = useState(
-    () => HELPER_PROMPTS[Math.floor(Math.random() * HELPER_PROMPTS.length)]
-  );
+  const [prompt, setPrompt] = useState(FIRST_TIME_PROMPT);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const finishingRef = useRef(false);
+
+  useEffect(() => {
+    AsyncStorage.getItem(FIRST_RECORD_KEY)
+      .then((seen) => {
+        if (seen === '1') {
+          setPrompt(
+            HELPER_PROMPTS[Math.floor(Math.random() * HELPER_PROMPTS.length)]
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const audioRecorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(audioRecorder, 100);
@@ -80,6 +94,7 @@ export default function RecordScreen() {
       await audioRecorder.prepareToRecordAsync(VOICE_RECORDING_OPTIONS);
       audioRecorder.record();
       setPhase('recording');
+      AsyncStorage.setItem(FIRST_RECORD_KEY, '1').catch(() => {});
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setActiveRecordingMarker({
         startedAt: new Date().toISOString(),
@@ -327,6 +342,9 @@ export default function RecordScreen() {
         <Text style={styles.helperText} maxFontSizeMultiplier={1.3}>
           {prompt}
         </Text>
+        <Text style={styles.askHintText} maxFontSizeMultiplier={1.2}>
+          To ask about your notes, use Ask.
+        </Text>
       </View>
 
       <View style={styles.centerBlock}>
@@ -370,10 +388,16 @@ const styles = StyleSheet.create({
   topPrompt: {
     paddingTop: spacing.xl,
     alignItems: 'center',
+    gap: spacing.xs,
   },
   helperText: {
     ...typography.body,
     color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  askHintText: {
+    ...typography.caption,
+    color: colors.textTertiary,
     textAlign: 'center',
   },
   centerBlock: {
