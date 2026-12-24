@@ -212,7 +212,9 @@ export async function sendChatReply(params: {
     }),
   });
 
-  console.log(`[timing] chat-reply round-trip: ${Date.now() - startedAtMs}ms (status=${res.status})`);
+  if (__DEV__) {
+    console.log(`[timing] chat-reply round-trip: ${Date.now() - startedAtMs}ms (status=${res.status})`);
+  }
 
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.message) {

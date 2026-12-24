@@ -195,7 +195,7 @@ export default function RecordScreen() {
         router.replace({ pathname: '/processing', params: { pendingId } });
       }
     } catch (err) {
-      console.warn('handleDone error:', err);
+      if (__DEV__) console.warn('handleDone error:', err);
       finishingRef.current = false;
       const detail = err instanceof Error ? err.message : '';
       setErrorMessage(

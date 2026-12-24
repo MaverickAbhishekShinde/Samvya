@@ -49,7 +49,7 @@ export async function processRecordingWithBackend(
     const file = new File(recording.fileUri);
     audioBase64 = await file.base64();
   } catch (err) {
-    console.warn('Failed to read local audio file:', err);
+    if (__DEV__) console.warn('Failed to read local audio file:', err);
     return { kind: 'failed', message: "Couldn't read the local audio file." };
   }
 
@@ -81,7 +81,9 @@ export async function processRecordingWithBackend(
     });
 
     clearTimeout(stepTimer);
-    console.log(`[timing] process-note round-trip: ${Date.now() - startedAtMs}ms (status=${response.status})`);
+    if (__DEV__) {
+      console.log(`[timing] process-note round-trip: ${Date.now() - startedAtMs}ms (status=${response.status})`);
+    }
 
     if (response.status === 401) {
       return { kind: 'unauthorized' };
@@ -96,7 +98,7 @@ export async function processRecordingWithBackend(
     }
 
     if (!response.ok) {
-      console.warn('process-note failed:', response.status, rawText);
+      if (__DEV__) console.warn('process-note failed:', response.status);
       if (data?.error_code === 'AI_NOT_CONFIGURED') {
         return { kind: 'ai_not_configured' };
       }
@@ -120,11 +122,11 @@ export async function processRecordingWithBackend(
       return { kind: 'success', noteId: data.note_id };
     }
 
-    console.warn('process-note unexpected response:', rawText);
+    if (__DEV__) console.warn('process-note unexpected response');
     return { kind: 'failed', message: "Couldn't process this. Try again" };
   } catch (err) {
     clearTimeout(stepTimer);
-    console.warn('process-note network/fetch error:', err);
+    if (__DEV__) console.warn('process-note network/fetch error:', err);
     return { kind: 'failed', message: "Couldn't process this. Try again" };
   }
 }

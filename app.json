@@ -8,11 +8,20 @@
     "scheme": "samvya",
     "userInterfaceStyle": "light",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "supportsTablet": false,
+      "bundleIdentifier": "com.abhishekshinde.samvya",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Samvya uses the microphone to record your voice notes."
+      }
     },
     "android": {
+      "package": "com.abhishekshinde.samvya",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#0A0A0A",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -30,17 +39,25 @@
         {
           "backgroundColor": "#FFFFFF",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 96
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Samvya to access your microphone so you can record voice notes.",
+          "microphonePermission": "Samvya uses the microphone to record your voice notes.",
           "recordAudioAndroid": true
         }
       ],
-      "@react-native-community/datetimepicker"
+      [
+        "expo-notifications",
+        {
+          "color": "#0A0A0A",
+          "enableRemoteNotifications": false
+        }
+      ],
+      "@react-native-community/datetimepicker",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true,

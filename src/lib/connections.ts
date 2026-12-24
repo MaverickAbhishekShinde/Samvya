@@ -155,7 +155,9 @@ export async function runFindConnections(noteId: string): Promise<void> {
     },
     body: JSON.stringify({ note_id: noteId }),
   });
-  console.log(`[timing] find-connections round-trip: ${Date.now() - startedAtMs}ms (status=${res.status})`);
+  if (__DEV__) {
+    console.log(`[timing] find-connections round-trip: ${Date.now() - startedAtMs}ms (status=${res.status})`);
+  }
 }
 
 export async function respondToConnection(params: {

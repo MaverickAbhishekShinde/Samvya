@@ -57,7 +57,7 @@ export async function saveRecordingToPendingDir(
       return destFile.uri;
     }
   } catch (err) {
-    console.warn('Could not copy recording to pending dir, using original URI:', err);
+    if (__DEV__) console.warn('Could not copy recording to pending dir, using original URI:', err);
   }
   return normalizedSource;
 }
